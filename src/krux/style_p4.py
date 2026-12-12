@@ -181,6 +181,7 @@ ROLES = {
     "Shutdown": RED_ITEM,
     "Reboot": RED_ITEM,
     "Factory Settings": RED_ITEM,
+    "Erase User's Data": RED_ITEM,
 }
 
 # The icon of an item, by its English label.
@@ -213,7 +214,7 @@ ICONS = {
     "Via Camera": "camera",
     "Via Manual Input": "pen-line",
     "From Storage": "hard-drive",
-    "Flash Tools": "memory-stick",
+    "Erase User's Data": "hard-drive",
     "Device Tests": "cpu",
     "Datum Tool": "scan-line",
     "Descriptor Addresses": "qr-code",
@@ -299,11 +300,16 @@ def draw_top_bar(ctx):
         draw_fingerprint(x, middle, ctx.wallet.key.fingerprint_hex_str())
     if kboard.has_battery and ctx.power_manager is not None:
         charge = ctx.power_manager.battery_charge_remaining()
+        low = charge < 0.3 and not ctx.power_manager.usb_connected()
         x = ctx.display.width() - MARGIN - 4 - 21
         lcd.box(x, middle - 6, 21, 11, 3, None, BATTERY)
         lcd.fill_rectangle(x + 22, middle - 2, 2, 3, BATTERY)
         lcd.fill_rectangle(
-            x + 3, middle - 3, int(15 * min(max(charge, 0), 1)), 5, CHARGE
+            x + 3,
+            middle - 3,
+            int(15 * min(max(charge, 0), 1)),
+            5,
+            RED_TEXT if low else CHARGE,
         )
 
 

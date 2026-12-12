@@ -48,6 +48,8 @@ class PowerManager:
     def has_battery(self):
         """Returns if the device has a battery"""
         try:
+            if kboard.is_p4:
+                return self.pmu.battery_present()
             if int(self.pmu.get_battery_voltage()) <= 0:
                 return False
         # If the device does not have a battery,
@@ -59,6 +61,9 @@ class PowerManager:
 
     def battery_charge_remaining(self):
         """Returns the state of charge of the device's battery"""
+        if kboard.is_p4:
+            # these have a battery gauge, which needs no guess from a voltage
+            return self.pmu.battery_percent() / 100
         charge = 1.0
         mv = int(self.pmu.get_battery_voltage())
         if kboard.is_amigo:

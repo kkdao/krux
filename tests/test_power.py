@@ -318,3 +318,24 @@ def test_usb_disconnected_cube(mocker, cube):
     manager.pmu.usb_connected = mocker.MagicMock(return_value=False)
     assert not manager.usb_connected()
     manager.pmu.usb_connected.assert_called_once()
+
+
+def test_p4_battery(mocker, p4_ws35):
+    from krux.power import PowerManager
+
+    manager = PowerManager()
+    manager.pmu = mocker.MagicMock()
+    manager.pmu.battery_present.return_value = True
+    manager.pmu.battery_percent.return_value = 42
+    assert manager.has_battery()
+    assert manager.battery_charge_remaining() == 0.42
+    manager.pmu.battery_present.return_value = False
+    assert not manager.has_battery()
+
+
+def test_p4_without_power_chip(p4_ws35):
+    from krux.power import PowerManager
+
+    manager = PowerManager()
+    manager.pmu = None
+    assert not manager.has_battery()
