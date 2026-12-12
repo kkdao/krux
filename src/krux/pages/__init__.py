@@ -62,6 +62,19 @@ MENU_RESTART = 3
 # every page has one that has something to go back to.
 BACK_ON_P4 = "Back" if kboard.is_p4 else None
 
+# From and to, the characters the P4 boards draw as a plain space, a plain
+# hyphen, one of Krux's icons or nothing at all
+NOT_PLAIN = (
+    ("\x00", "\x09"),
+    ("\x0b", "\x1f"),
+    ("\x7f", "\xa0"),
+    ("\xad", "\xad"),
+    ("\u2000", "\u2013"),
+    ("\u2028", "\u206f"),
+    ("\ue000", "\uf8ff"),
+    ("\ufeff", "\ufeff"),
+)
+
 ESC_KEY = 1
 
 SHUTDOWN_WAIT_TIME = 300
@@ -649,13 +662,23 @@ class Page:
         _, status = self.menu.run_loop(start_from_index)
         return status != MENU_SHUTDOWN
 
-    def as_data(self, text, max_lines=TOTAL_LINES):
-        """What a user has to compare letter by letter, such as a passphrase
-        or a message to sign. The P4 boards draw short texts in a font where
-        some letters look alike, but not one handed over as lines."""
+    def as_lines(self, text, max_lines=TOTAL_LINES):
+        """The P4 boards draw short texts in a font where some letters look
+        alike and lines break elsewhere, but not one handed over as lines"""
         if kboard.is_p4:
             return self.ctx.display.to_lines(text, max_lines)
         return text
+
+    def as_data(self, text, max_lines=TOTAL_LINES):
+        """What a user has to compare letter by letter, such as a passphrase
+        or a message to sign. On the P4 boards a character that would be
+        drawn as a plain space or hyphen, or end the line, shows as a box."""
+        if kboard.is_p4:
+            text = "".join(
+                "\ufffd" if any(a <= char <= b for a, b in NOT_PLAIN) else char
+                for char in text
+            )
+        return self.as_lines(text, max_lines)
 
     def draw_proceed_menu(
         self, go_txt, esc_txt, y_offset=0, menu_index=None, go_enabled=True

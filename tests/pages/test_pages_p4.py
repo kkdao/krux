@@ -239,6 +239,26 @@ def test_loading_wallet_warns_of_an_unusual_key_ending(page):
     assert reds == ["/7/<0;1>/*"]
 
 
+def test_a_key_card_never_hides_its_end(mocker, page):
+    """An ending longer than the screen goes on on the next one, and the
+    question waits for all of it"""
+    import lcd
+    from krux import pages_p4, style_p4
+    from krux.pages.home_pages.wallet_descriptor import BOTTOM_PROMPT_LINE
+
+    lines = ["line %d" % i for i in range(60)]
+    key = mocker.MagicMock(suffix="/" + "1/" * 400, origin=None)
+    mocker.patch.object(style_p4, "wrap", side_effect=[lines, ["xpub"]])
+    card = pages_p4.KeyCard(page, "A", "unknown", key, style_p4.TEXT)
+    seen = []
+    while card.lines:
+        lcd.text.reset_mock()
+        assert card.draw(40, BOTTOM_PROMPT_LINE) <= BOTTOM_PROMPT_LINE
+        shown = [c.args[2] for c in lcd.text.call_args_list]
+        seen += [line for line in shown if line in lines + ["xpub"]]
+    assert seen == lines + ["xpub"]
+
+
 @pytest.mark.parametrize(
     "text, heading",
     [
@@ -251,6 +271,7 @@ def test_loading_wallet_warns_of_an_unusual_key_ending(page):
         ("2026-12-12 10:00", False),
         ("bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", False),
         ("₿ 0.1", False),
+        ("bc1q cr8t e4kr 609g", False),
         (["Wallet"], False),
     ],
 )
@@ -275,6 +296,52 @@ def test_data_stays_a_text_on_other_boards(mocker, amigo):
     from krux.pages import Page
 
     assert Page(mocker.MagicMock()).as_data("correct horse") == "correct horse"
+
+
+def test_data_shows_what_would_look_like_something_else(page):
+    """A character drawn as a plain space, a hyphen or nothing is not what
+    the user would read it as"""
+    from krux.display import Display
+    from krux.pages import Page
+
+    page.display.to_lines.side_effect = Display().to_lines
+    for char in "\t\x00\r\x7f\xa0\xad\u2009\u200c\u202f\u2011\ue010\ufeff":
+        assert Page(page).as_data("a" + char + "b") == ["a\ufffdb"]
+    assert Page(page).as_data("a b-ç…₿\nд") == ["a b-ç…₿", "д"]
+
+
+def test_scanned_address_is_drawn_in_one_font(mocker, page):
+    """Parts of it are drawn once more in color, at the places the letters
+    have in Krux's own font"""
+    from krux.display import Display
+    from krux.format import format_address
+    from krux.pages.qr_view import SeedQRView
+    from krux.style_p4 import is_heading
+
+    address = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+    page.display.to_lines.side_effect = Display().to_lines
+    colored = mocker.MagicMock()
+    view = SeedQRView(page, data=address, title=format_address(address))
+    mocker.patch.object(view, "draw_grided_qr")
+    page.input.wait_for_button.side_effect = [0]
+    view.display_qr(transcript_tools=False, quick_exit=True, highlight_function=colored)
+    drawn = page.display.draw_hcentered_text.call_args.args[0]
+    assert isinstance(drawn, list)
+    assert "".join(drawn).replace("\u2009", "").replace(" ", "") == address
+    assert colored.call_args.args[0] == format_address(address)
+    assert not is_heading(format_address(address))
+
+
+@pytest.mark.parametrize("mounted", [True, False])
+def test_says_when_the_storage_could_not_be_read(mocker, page, mounted):
+    import sys
+    from krux.pages_p4 import storage_note
+
+    mocker.patch.dict(sys.modules, flash=mocker.MagicMock(mounted=mounted))
+    page.input.wait_for_button.side_effect = None
+    storage_note(page)
+    assert page.display.draw_centered_text.called is not mounted
+    assert page.input.wait_for_button.called is not mounted
 
 
 def test_storing_a_mnemonic_goes_on_without_a_touch(mocker, page):
@@ -480,7 +547,8 @@ def touching(ctx, points):
         while points:
             point = points.pop(0)
             if ctx.input.touch.valid_position(point):
-                ctx.input.touch.index = ctx.input.touch._touched_index(point)
+                ctx.input.touch.state = 0
+                ctx.input.touch._store_points(point)
                 return BUTTON_TOUCH
         raise Left
 
@@ -512,7 +580,11 @@ def test_only_yes_signs_a_message(mocker, page):
 
     touching(page, [NO])
     assert ui._sign_at_address(b"pay me", path, "bc1q") is None
-    touching(page, [(80, 100), (240, 100), (240, 400)])
+    # also the edge of the screen beside Yes, below it and the gap between
+    touching(
+        page,
+        [(80, 100), (240, 100), (240, 400), (317, 440), (240, 478), (160, 440)],
+    )
     with pytest.raises(Left):
         ui._sign_at_address(b"pay me", path, "bc1q")
     signs.assert_not_called()

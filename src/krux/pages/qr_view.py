@@ -535,7 +535,8 @@ class SeedQRView(Page):
                 ):
                     y_offset = self.ctx.display.qr_offset() + DEFAULT_PADDING
                     self.ctx.display.draw_hcentered_text(
-                        label,
+                        # an address, parts of which are drawn once more
+                        self.as_lines(label) if highlight_function else label,
                         y_offset,
                     )
                     if highlight_function:

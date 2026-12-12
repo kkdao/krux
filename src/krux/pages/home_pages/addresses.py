@@ -372,7 +372,7 @@ class Addresses(Page):
                 if found
                 else not_found_txt % (format_address(addr), num_checked)
             )
-            self.ctx.display.draw_centered_text(result_message)
+            self.ctx.display.draw_centered_text(self.as_lines(result_message))
             self._scan_highlight_addr(result_message)
             self.ctx.input.wait_for_button()
         return MENU_CONTINUE

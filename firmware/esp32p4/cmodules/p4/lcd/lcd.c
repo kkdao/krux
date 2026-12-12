@@ -452,6 +452,12 @@ static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
             fill_box(cx, y, cx + CELL_W - 1, y + CELL_H - 1, pixel_of(fg));
             c = ' ';
         }
+        if (c == 0xfffd) {
+            // what Krux puts where a character has no plain look of its own
+            fill_box(cx + 1, y + 3, cx + CELL_W - 2, y + CELL_H - 4, pixel_of(fg));
+            fill_box(cx + 2, y + 4, cx + CELL_W - 3, y + CELL_H - 5, pixel_of(bg));
+            c = ' ';
+        }
         const krux_icon_t *mark = mark_icon(c);
         if (mark != NULL) {
             // in the middle of its cell and the space after it

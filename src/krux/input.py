@@ -336,13 +336,17 @@ class Input:
         """Waits for any button to release, optionally blocking if block=True.
         Returns the button that was released, or None if non blocking.
         """
-        self.wait_for_release()
-        btn = self._wait_for_press(block, wait_duration)
-        if btn is not None:
-            auto_shutdown.feed()
-        btn = self._detect_press_type(btn)
-        self.debounce_time = time.ticks_ms()
-        return btn
+        while True:
+            self.wait_for_release()
+            btn = self._wait_for_press(block, wait_duration)
+            if btn is not None:
+                auto_shutdown.feed()
+            btn = self._detect_press_type(btn)
+            self.debounce_time = time.ticks_ms()
+            if btn == BUTTON_TOUCH and kboard.is_p4 and self.touch.slid is True:
+                # the finger left the button it came down on
+                continue
+            return btn
 
     def wait_for_fastnav_button(self, block=True, wait_duration=QR_ANIM_PERIOD):
         """Wait for a button press, with support for fast navigation."""

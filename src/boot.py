@@ -66,6 +66,16 @@ def check_for_updates():
     del firmware
 
 
+def storage_check(ctx_storage):
+    """Says so when the storage of a P4 board could not be read"""
+    from krux.kboard import kboard
+
+    if kboard.is_p4:
+        from krux.pages_p4 import storage_note
+
+        storage_note(ctx_storage)
+
+
 def tc_code_verification(ctx_pin):
     """Loads and run the Pin Verification page"""
     from krux.krux_settings import Settings, TC_CODE_PATH
@@ -176,6 +186,7 @@ postimport_ticks = time.ticks_ms()
 if preimport_ticks + MIN_SPLASH_WAIT_TIME > postimport_ticks:
     time.sleep_ms(preimport_ticks + MIN_SPLASH_WAIT_TIME - postimport_ticks)
 
+storage_check(ctx)
 if not tc_code_verification(ctx):
     power_manager.shutdown()
 if not disclaimer(ctx):

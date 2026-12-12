@@ -3,25 +3,15 @@
 #
 # MicroPython's own version of this file mounts at the root, writes a
 # boot.py onto a new file system and stops forever at a file system it
-# cannot read. This one writes nothing, and makes a new file system when
-# the old one does not mount.
+# cannot read. This one writes nothing, and makes a new file system only
+# where there is none.
 import gc
-import vfs
-from flashbdev import bdev
+import flash
 
-
-def _mount():
-    try:
-        vfs.mount(bdev, "/flash")
-        return
-    except OSError:
-        pass
-    vfs.VfsLfs2.mkfs(bdev)
-    vfs.mount(bdev, "/flash")
-
-
-if bdev:
-    _mount()
+try:
+    flash.mount()
+except OSError as e:
+    print("no storage:", e)
 
 gc.collect()
 

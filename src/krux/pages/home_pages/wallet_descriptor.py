@@ -443,7 +443,11 @@ class WalletDescriptor(Page):
                     # the question that follows needs its place
                     self.ctx.input.wait_for_button()
                     draw_header()
-                offset_y = card.draw(offset_y) + 8
+                offset_y = card.draw(offset_y, BOTTOM_PROMPT_LINE) + 8
+                while card.lines:
+                    self.ctx.input.wait_for_button()
+                    draw_header()
+                    offset_y = card.draw(offset_y, BOTTOM_PROMPT_LINE) + 8
                 continue
             # Draw header and fingerprint lines
             for line in self.ctx.display.to_lines(key_label + key_fingerprint):

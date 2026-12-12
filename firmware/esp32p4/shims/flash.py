@@ -1,7 +1,48 @@
-# Stands in for MaixPy's flash on the ESP32-P4 boards. It can do one thing,
-# wipe the part that holds Krux's files. Nothing in Krux can read or write
-# the rest, where the firmware is.
+# Stands in for MaixPy's flash on the ESP32-P4 boards. It can do two things,
+# mount the part that holds Krux's files at /flash and wipe that part.
+# Nothing in Krux can read or write the rest, where the firmware is.
 import vfs
+
+# False after a start that could not mount storage with files on it
+mounted = True
+
+
+def _has_files(bdev):
+    """Whether a littlefs file system was ever made here. Its name is at the
+    start of its first two blocks. True also when that cannot be read."""
+    start = bytearray(32)
+    for number in (0, 1):
+        try:
+            bdev.readblocks(number, start, 0)
+        except OSError:
+            return True
+        if b"littlefs" in start:
+            return True
+    return False
+
+
+def mount():
+    """Mounts the storage at /flash. Makes a new file system where there is
+    none, on a new board or after a wipe. One that is there but does not
+    mount is left as it is: it holds the stored mnemonics."""
+    global mounted
+    from flashbdev import bdev
+
+    mounted = False
+    if not bdev:
+        return
+    for _ in range(3):
+        try:
+            vfs.mount(bdev, "/flash")
+            mounted = True
+            return
+        except OSError:
+            pass
+    if _has_files(bdev):
+        return
+    vfs.VfsLfs2.mkfs(bdev)
+    vfs.mount(bdev, "/flash")
+    mounted = True
 
 
 def erase_users_data(feed):

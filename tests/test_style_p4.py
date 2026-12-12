@@ -112,12 +112,59 @@ def test_touch_answers_by_rectangle(mocker, p4_ws35):
 
     touch = Touch(WIDTH, HEIGHT, 50)
     touch.set_rects([(0, 0, 100, 50), None, (0, 100, 100, 150)])
-    assert touch._touched_index((50, 120)) == 2
+    assert touch._rect_index((50, 120)) == 2
     assert touch.valid_position((50, 120))
     # the space between two buttons belongs to neither
     assert not touch.valid_position((50, 75))
     touch.clear_regions()
     assert touch.valid_position((50, 75))
+
+
+@pytest.mark.parametrize(
+    "path, index, slid",
+    [
+        ([(50, 20), (52, 24), (50, 20)], 0, False),
+        # a finger that wobbles over the edge still means the same button
+        ([(50, 47), (50, 55)], 0, False),
+        # on to the next one, and back again
+        ([(50, 20), (50, 40), (50, 120)], 0, True),
+        ([(50, 20), (50, 120), (50, 20)], 0, True),
+        # more points than are averaged where there are no rectangles
+        ([(50, 20)] * 12 + [(50, 120)], 0, True),
+    ],
+)
+def test_a_touch_stays_with_its_button(mocker, p4_ws35, path, index, slid):
+    from krux.touch import Touch
+
+    touch = Touch(WIDTH, HEIGHT, 50)
+    touch.set_rects([(0, 0, 100, 50), None, (0, 100, 100, 150)])
+    for point in path:
+        touch._store_points(point)
+    assert (touch.current_index(), touch.slid) == (index, slid)
+
+
+def test_a_touch_that_left_its_button_is_not_answered(mocker, p4_ws35):
+    """The page goes on waiting, for the touch that stays on its button"""
+    from krux.input import BUTTON_TOUCH, Input
+    from krux.touch import Touch
+
+    buttons = Input()
+    buttons.touch = Touch(WIDTH, HEIGHT, 50)
+    buttons.touch.set_rects([(0, 0, 100, 50), (0, 60, 100, 110)])
+    touches = [[(50, 40), (50, 65)], [(50, 80)]]
+
+    def press(*_args):
+        for point in touches.pop(0):
+            buttons.touch._store_points(point)
+        buttons.touch.state = 0
+        return BUTTON_TOUCH
+
+    mocker.patch.object(buttons, "wait_for_release")
+    mocker.patch.object(buttons, "_wait_for_press", press)
+    mocker.patch.object(buttons, "_detect_press_type", lambda btn: btn)
+    assert buttons.wait_for_button() == BUTTON_TOUCH
+    assert buttons.touch.current_index() == 1
+    assert not touches
 
 
 def test_empty_menu_keeps_its_way_back(mocker, look):

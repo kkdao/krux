@@ -419,11 +419,18 @@ def draw_message(display, text, color=None, mark=""):
 
 
 def is_heading(text):
-    """True for a text that is_message takes, with short words that hold a
-    number allowed, such as (25) or P2WPKH, but no part of a path"""
+    """True for a text that is_message takes, with one short word that holds
+    a number allowed, such as (25), and script types, such as P2WPKH, but no
+    part of a path. More of them may be an address, which Krux writes in
+    groups of four."""
     if not isinstance(text, str) or any(mark in text for mark in DATA_MARKS):
         return False
     words = text.replace("\n", " ").split(" ")
+    if (
+        sum(any(char.isdigit() for char in word) and word[:2] != "P2" for word in words)
+        > 1
+    ):
+        return False
     return is_message(" ".join(word for word in words if len(word) > 6 or "/" in word))
 
 
@@ -552,9 +559,8 @@ def prompt(ctx, text, offset_y=0, highlight_prefix=""):
     draw_centered_lines(ctx.display, lines, y, mark=highlight_prefix)
     touch = ctx.input.touch
     while True:
-        # the left half answers No, the right half Yes
-        touch.set_regions([0, width // 2, width], [top - GAP, ctx.display.height()])
-        touch.lights = pair_lights(ctx, top)
+        # only the two buttons answer, and nothing beside or between them
+        touch.set_rects(pair_lights(ctx, top))
         if ctx.input.wait_for_button() == BUTTON_TOUCH:
             answer = bool(touch.current_index())
             touch.clear_regions()

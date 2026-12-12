@@ -342,15 +342,25 @@ class KeyCard:
                 self.lines.append((line, style.RED_TEXT))
         for line in style.wrap(key.key.to_base58(), lcd.FONT_DATA, room):
             self.lines.append((line, ink))
-        self.height = 30 + len(self.lines) * KEY_LINE + 6
 
-    def draw(self, y):
-        """Draws the card with its top at y, returns where it ends"""
+    @property
+    def height(self):
+        """How much room the lines not drawn yet take"""
+        return 30 + len(self.lines) * KEY_LINE + 6
+
+    def draw(self, y, limit):
+        """Draws the card with its top at y and as many of its lines as fit
+        above limit. Those stay in lines that have no room. Returns where
+        the card ends."""
+        count = max((limit - y - 36) // KEY_LINE, 1)
+        left = self.lines[count:]
+        self.lines = self.lines[:count]
+        height = self.height
         lcd.box(
             style.MARGIN,
             y,
             self.width,
-            self.height,
+            height,
             style.RADIUS,
             style.CARD,
             style.EDGE,
@@ -372,7 +382,8 @@ class KeyCard:
         )
         for i, (line, ink) in enumerate(self.lines):
             lcd.text(style.MARGIN + 10, y + 38 + i * KEY_LINE, line, ink, lcd.FONT_DATA)
-        return y + self.height
+        self.lines = left
+        return y + height
 
 
 TXID_ROWS = 4  # of four groups of four characters
@@ -448,4 +459,21 @@ def signed_page(ctx, signer=None):
             draw_txid(ctx, txid, y + 48, shade)
 
     motion_p4.appear(ctx, details)
+    ctx.input.wait_for_button()
+
+
+def storage_note(ctx):
+    """Says at start up when the board's storage could not be read. It is
+    never wiped for that, as it may hold stored mnemonics."""
+    import flash
+
+    if flash.mounted:
+        return
+    title = "Storage could not be read"
+    text = (
+        "Nothing was erased. Restart to try again. "
+        "To start over use Erase User's Data in Tools."
+    )
+    ctx.display.clear()
+    ctx.display.draw_centered_text(t(title) + "\n\n" + t(text))
     ctx.input.wait_for_button()

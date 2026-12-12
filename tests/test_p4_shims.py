@@ -175,3 +175,49 @@ def test_flash_erase(mocker):
     assert storage.blocks == [b"\xff" * 4] * 4
     assert storage.erased == [0, 2, 3]
     assert feed.call_count == 4
+
+
+class Blocks:
+    """A partition whose first blocks read as given, None for an error"""
+
+    def __init__(self, *blocks):
+        self.blocks = blocks
+
+    def readblocks(self, number, buffer, offset):
+        assert offset == 0
+        if self.blocks[number] is None:
+            raise OSError
+        buffer[:] = self.blocks[number][: len(buffer)]
+
+
+EMPTY = b"\xff" * 32
+FILES = b"\x01\x00\x00\x00\xf0\x0f\xff\xf7littlefs" + b"\x2f" * 16
+
+
+@pytest.mark.parametrize(
+    "blocks, fails, made, mounted",
+    [
+        # what is there mounts, at once or at the next try
+        ((FILES, FILES), 0, False, True),
+        ((FILES, FILES), 1, False, True),
+        # a new board, one wiped, and one that held something else before
+        ((EMPTY, EMPTY), 3, True, True),
+        ((b"\xe9" * 32, b"\x00" * 32), 3, True, True),
+        # files that cannot be read now are left alone
+        ((FILES, FILES), 9, False, False),
+        ((EMPTY, FILES), 9, False, False),
+        ((FILES, EMPTY), 9, False, False),
+        ((None, EMPTY), 9, False, False),
+        ((EMPTY, None), 9, False, False),
+    ],
+)
+def test_storage_is_only_made_where_there_is_none(mocker, blocks, fails, made, mounted):
+    fake_vfs = mocker.MagicMock()
+    fake_vfs.mount.side_effect = [OSError] * fails + [None]
+    mocker.patch.dict(
+        sys.modules, vfs=fake_vfs, flashbdev=mocker.MagicMock(bdev=Blocks(*blocks))
+    )
+    flash = load("flash")
+    flash.mount()
+    assert fake_vfs.VfsLfs2.mkfs.called is made
+    assert flash.mounted is mounted

@@ -36,6 +36,9 @@ SWIPE_LEFT = 2
 SWIPE_UP = 3
 SWIPE_DOWN = 4
 
+# How far off its rectangle a finger may move and still mean it
+RECT_SLACK = 10
+
 TOUCH_S_PERIOD = 20  # Touch sample period - Min = 10
 
 
@@ -55,6 +58,8 @@ class Touch:
         # What lights up for each touch area on the P4 boards, when it is
         # not the area itself
         self.lights = None
+        # True once a finger has left the rectangle it came down on
+        self.slid = False
         self.index = 0
         self.press_point = []
         self.release_point = (0, 0)
@@ -172,14 +177,16 @@ class Touch:
     #             theme.fg_color,
     #         )
 
-    def _touched_index(self, data):
-        """The place of a touched point among the rectangles or, when none
-        are set, the regions"""
-        if self.rects:
-            # a finger that slides off its rectangle keeps it
-            index = self._rect_index(data)
-            return self.index if index is None else index
-        return self._extract_index(data)
+    def _follow_rect(self, data):
+        """A touch belongs to the rectangle it came down on and to no other.
+        Off it, by more than a finger wobbles, it counts for nothing."""
+        # a finger can still be down from the page before
+        rect = self.rects[self.index] if self.index < len(self.rects) else None
+        self.slid = not (
+            rect
+            and rect[0] - RECT_SLACK <= data[0] < rect[2] + RECT_SLACK
+            and rect[1] - RECT_SLACK <= data[1] < rect[3] + RECT_SLACK
+        )
 
     def _extract_index(self, data):
         """
@@ -242,7 +249,16 @@ class Touch:
         if self.state == IDLE:
             self.state = PRESSED
             self.press_point = [data]
-            self.index = self._touched_index(self.press_point[0])
+            self.slid = False
+            if self.rects:
+                index = self._rect_index(data)
+                self.slid = index is None
+                self.index = index or 0
+            else:
+                self.index = self._extract_index(data)
+        elif self.rects:
+            if not self.slid:
+                self._follow_rect(data)
         # Calculare an average (max. 10 samples) pressed point to increase precision
         elif self.state == PRESSED and len(self.press_point) < 10:
             self.press_point.append(data)
@@ -254,7 +270,7 @@ class Touch:
                 y += self.press_point[n][1]
             x //= len_press
             y //= len_press
-            self.index = self._touched_index((x, y))
+            self.index = self._extract_index((x, y))
         self.release_point = data
 
     def current_state(self):
