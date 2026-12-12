@@ -49,6 +49,9 @@ class Touch:
         self.sample_time = 0
         self.y_regions = []
         self.x_regions = []
+        # Areas given as rectangles, with room between them that answers to
+        # nothing. Used by the P4 look, in place of the two lists above.
+        self.rects = []
         self.index = 0
         self.press_point = []
         self.release_point = (0, 0)
@@ -78,6 +81,22 @@ class Touch:
         """Remove previously stored buttons map"""
         self.y_regions = []
         self.x_regions = []
+        self.rects = []
+
+    def set_rects(self, rects):
+        """Sets the touch areas as rectangles (x0, y0, x1, y1). The index of
+        a touch is the place of its rectangle in the list. None in the list
+        is a place nothing answers for."""
+        self.y_regions = []
+        self.x_regions = []
+        self.rects = rects
+
+    def _rect_index(self, data):
+        """The place of the rectangle a point is in, or None"""
+        for i, rect in enumerate(self.rects):
+            if rect and rect[0] <= data[0] < rect[2] and rect[1] <= data[1] < rect[3]:
+                return i
+        return None
 
     def add_y_delimiter(self, region):
         """Adds a y button delimiter to be mapped as a array by touchscreen"""
@@ -97,6 +116,8 @@ class Touch:
         if Settings().is_flipped_orientation():
             data = (self.height - data[0], self.width - data[1])
 
+        if self.rects:
+            return self._rect_index(data) is not None
         if self.x_regions and data[0] < self.x_regions[0]:
             return False
         if self.x_regions and data[0] > self.x_regions[-1]:
@@ -144,6 +165,11 @@ class Touch:
         Gets an index from touched points, x and y delimiters.
         The index is calculated based on the position of the touch within the defined regions.
         """
+        if self.rects:
+            # a finger that slides off its rectangle keeps it
+            index = self._rect_index(data)
+            return self.index if index is None else index
+
         y_index = 0
         x_index = 0
 

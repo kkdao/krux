@@ -694,12 +694,20 @@ class Menu:
         disable_statusbar=False,
         back_label="Back",
         back_status=lambda: MENU_EXIT,
+        title=None,
     ):
         self.ctx = ctx
         self.menu = menu
         if back_label:
             back_label = t("Back") if back_label == "Back" else back_label
             self.menu += [("< " + back_label, back_status)]
+        # The P4 boards draw a menu in their own look, unless it sits below
+        # something its page drew first
+        self.look = None
+        if kboard.is_p4 and offset is None:
+            from krux.style_p4 import MenuLook
+
+            self.look = MenuLook(self, bool(back_label), title)
         self.disable_statusbar = disable_statusbar or (
             self.ctx.wallet is None and not kboard.has_battery
         )
@@ -711,6 +719,9 @@ class Menu:
             # Always disable status bar if menu has non standard offset
             self.disable_statusbar = True
             self.menu_offset = offset if offset >= 0 else DEFAULT_PADDING
+        if self.look:
+            self.menu_view = ListView(self.look.items, self.look.page_size)
+            return
         max_viewable = min(
             self.ctx.display.max_menu_lines(self.menu_offset, self.menu), len(self.menu)
         )
@@ -786,7 +797,9 @@ class Menu:
                 )
             else:
                 self.ctx.display.clear()
-            if kboard.has_touchscreen:
+            if self.look:
+                self.look.draw()
+            elif kboard.has_touchscreen:
                 self._draw_touch_menu(selected_item_index)
             else:
                 self._draw_menu(selected_item_index)
@@ -795,7 +808,7 @@ class Menu:
             if start_from_submenu:
                 status = self._clicked_item(selected_item_index)
                 if status != MENU_CONTINUE:
-                    return (self.menu_view.index(selected_item_index), status)
+                    return (self._menu_index(selected_item_index), status)
                 start_from_submenu = False
             else:
                 screensaver_time = Settings().appearance.screensaver_time
@@ -812,7 +825,9 @@ class Menu:
                 if btn == BUTTON_ENTER:
                     status = self._clicked_item(selected_item_index)
                     if status != MENU_CONTINUE:
-                        return (self.menu_view.index(selected_item_index), status)
+                        return (self._menu_index(selected_item_index), status)
+                    if self._is_back_arrow(selected_item_index):
+                        selected_item_index = 0
                 elif btn in (BUTTON_PAGE, FAST_FORWARD):
                     selected_item_index = self._process_page(selected_item_index)
                 elif btn in (BUTTON_PAGE_PREV, FAST_BACKWARD):
@@ -832,10 +847,36 @@ class Menu:
                     # Activates screensaver if there's no info_box(other things draw on the screen)
                     self.screensaver()
 
+    def _is_back_arrow(self, selected_item_index):
+        """On the P4 boards the way back is an arrow in the heading, which
+        answers as the entry after the last one in view"""
+        return self.look is not None and selected_item_index >= len(self.menu_view)
+
+    def _menu_index(self, selected_item_index):
+        """The place in the whole menu of an entry in view"""
+        if self._is_back_arrow(selected_item_index):
+            return self.back_index
+        return self.menu_view.index(selected_item_index)
+
     def _clicked_item(self, selected_item_index):
-        item = self.menu_view[selected_item_index]
+        if self._is_back_arrow(selected_item_index):
+            item = self.menu[self.back_index]
+        else:
+            item = self.menu_view[selected_item_index]
         if item[1] is None:
             return MENU_CONTINUE
+        if self.look:
+            # a menu opened from here takes this label as its heading
+            from krux.style_p4 import titles
+
+            titles.append(item[0])
+            try:
+                return self._run_item(item)
+            finally:
+                titles.pop()
+        return self._run_item(item)
+
+    def _run_item(self, item):
         try:
             self.ctx.display.clear()
             status = item[1]()
@@ -852,6 +893,9 @@ class Menu:
 
     def draw_status_bar(self):
         """Draws a status bar along the top of the UI"""
+        if self.look:
+            # drawn with the rest of the page
+            return
         if not self.disable_statusbar:
             self.ctx.display.fill_rectangle(
                 0, 0, self.ctx.display.width(), STATUS_BAR_HEIGHT, theme.info_bg_color
