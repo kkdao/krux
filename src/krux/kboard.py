@@ -39,6 +39,10 @@ class KBoard:
         self.is_m5stickv = board.config["type"] == "m5stickv"
         self.has_battery = False  # Variable to be set in Login Page
         self.has_touchscreen = board.config["krux"]["display"].get("touch", False)
+        # The GT911 of the P4 boards has no interrupt line and no threshold
+        self.has_touch_threshold = self.has_touchscreen and not (
+            self.is_p4 and "TOUCH_IRQ" not in board.config["krux"]["pins"]
+        )
         self.has_minimal_display = self.is_m5stickv or self.is_cube
         self.can_control_brightness = any(
             [

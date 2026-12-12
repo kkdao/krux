@@ -66,6 +66,11 @@ class Touch:
 
             self.touch_driver = touch_control
             self.touch_driver.activate(irq_pin)
+        elif not kboard.has_touch_threshold:
+            from krux.touchscreens.gt911_p4 import touch_control
+
+            self.touch_driver = touch_control
+            self.touch_driver.activate()  # pylint: disable=E1120
         elif res_pin is not None:
             from krux.touchscreens.gt911 import touch_control
 
@@ -78,7 +83,8 @@ class Touch:
             self.touch_driver = touch_control
             self.touch_driver.activate_irq(irq_pin)
 
-        self.touch_driver.threshold(Settings().hardware.touch.threshold)
+        if kboard.has_touch_threshold:
+            self.touch_driver.threshold(Settings().hardware.touch.threshold)
 
     def clear_regions(self):
         """Remove previously stored buttons map"""

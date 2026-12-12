@@ -69,26 +69,36 @@ static mp_obj_t p4hw_i2c_make_new(const mp_obj_type_t *type, size_t n_args, size
     return MP_OBJ_FROM_PTR(mp_obj_malloc(p4hw_i2c_obj_t, type));
 }
 
-// Krux's drivers only use registers with a one byte address.
-static void check_mem_size(mp_map_t *kw_args) {
+// Writes the register's number, which mem_size says has 8 bits or 16, and
+// returns how many bytes that took.
+static size_t put_register(uint8_t *out, mp_obj_t reg_in, mp_map_t *kw_args) {
     mp_map_elem_t *e = mp_map_lookup(kw_args, MP_OBJ_NEW_QSTR(MP_QSTR_mem_size), MP_MAP_LOOKUP);
-    if (e && mp_obj_get_int(e->value) != 8) {
-        mp_raise_ValueError(MP_ERROR_TEXT("mem_size must be 8"));
+    mp_int_t bits = e ? mp_obj_get_int(e->value) : 8;
+    mp_int_t reg = mp_obj_get_int(reg_in);
+    if (bits == 8) {
+        out[0] = (uint8_t)reg;
+        return 1;
     }
+    if (bits != 16) {
+        mp_raise_ValueError(MP_ERROR_TEXT("mem_size must be 8 or 16"));
+    }
+    out[0] = (uint8_t)(reg >> 8);
+    out[1] = (uint8_t)reg;
+    return 2;
 }
 
 // readfrom_mem(addr, reg, n, mem_size=8) -> bytes
 static mp_obj_t p4hw_i2c_readfrom_mem(size_t n_args, const mp_obj_t *args, mp_map_t *kw_args) {
     (void)n_args;
-    check_mem_size(kw_args);
     i2c_master_dev_handle_t dev = device(mp_obj_get_int(args[1]));
-    uint8_t reg = (uint8_t)mp_obj_get_int(args[2]);
+    uint8_t reg[2];
+    size_t reg_len = put_register(reg, args[2], kw_args);
     mp_int_t n = mp_obj_get_int(args[3]);
     if (n < 1 || n > 64) {
         mp_raise_ValueError(MP_ERROR_TEXT("1 to 64 bytes"));
     }
     uint8_t buf[64];
-    if (i2c_master_transmit_receive(dev, &reg, 1, buf, (size_t)n, I2C_TIMEOUT_MS) != ESP_OK) {
+    if (i2c_master_transmit_receive(dev, reg, reg_len, buf, (size_t)n, I2C_TIMEOUT_MS) != ESP_OK) {
         mp_raise_OSError(MP_EIO);
     }
     return mp_obj_new_bytes(buf, (size_t)n);
@@ -98,13 +108,12 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(p4hw_i2c_readfrom_mem_obj, 4, p4hw_i2c_readfro
 // writeto_mem(addr, reg, data, mem_size=8). `data` is one number or bytes.
 static mp_obj_t p4hw_i2c_writeto_mem(size_t n_args, const mp_obj_t *args, mp_map_t *kw_args) {
     (void)n_args;
-    check_mem_size(kw_args);
     i2c_master_dev_handle_t dev = device(mp_obj_get_int(args[1]));
-    uint8_t buf[1 + 32];
-    buf[0] = (uint8_t)mp_obj_get_int(args[2]);
+    uint8_t buf[2 + 32];
+    const size_t reg_len = put_register(buf, args[2], kw_args);
     size_t len;
     if (mp_obj_is_int(args[3])) {
-        buf[1] = (uint8_t)mp_obj_get_int(args[3]);
+        buf[reg_len] = (uint8_t)mp_obj_get_int(args[3]);
         len = 1;
     } else {
         mp_buffer_info_t data;
@@ -112,10 +121,10 @@ static mp_obj_t p4hw_i2c_writeto_mem(size_t n_args, const mp_obj_t *args, mp_map
         if (data.len > 32) {
             mp_raise_ValueError(MP_ERROR_TEXT("at most 32 bytes"));
         }
-        memcpy(buf + 1, data.buf, data.len);
+        memcpy(buf + reg_len, data.buf, data.len);
         len = data.len;
     }
-    if (i2c_master_transmit(dev, buf, 1 + len, I2C_TIMEOUT_MS) != ESP_OK) {
+    if (i2c_master_transmit(dev, buf, reg_len + len, I2C_TIMEOUT_MS) != ESP_OK) {
         mp_raise_OSError(MP_EIO);
     }
     return mp_const_none;

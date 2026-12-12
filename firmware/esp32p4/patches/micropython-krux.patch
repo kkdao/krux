@@ -141,6 +141,286 @@ index 058e1284f..952bc539d 100644
    # Enable the panic handler wrapper
    -Wl,--undefined=esp_panic_handler
    -Wl,--wrap=esp_panic_handler
+diff --git a/ports/esp32/lockfiles/dependencies.lock.esp32p4 b/ports/esp32/lockfiles/dependencies.lock.esp32p4
+index fb33b03e1..2437520fb 100644
+--- a/ports/esp32/lockfiles/dependencies.lock.esp32p4
++++ b/ports/esp32/lockfiles/dependencies.lock.esp32p4
+@@ -1,68 +1,161 @@
+ dependencies:
+-  espressif/eppp_link:
+-    component_hash: c1369b37f2b0b427b198ae14e07e7547d3da92b95fe4dc7f949e5de560b35f21
++  espressif/cmake_utilities:
++    component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
+     dependencies:
+-    - name: espressif/esp_serial_slave_link
+-      registry_url: https://components.espressif.com
+-      require: private
+-      version: ^1.1.0
+     - name: idf
+       require: private
+-      version: '>=5.2'
++      version: '>=4.1'
+     source:
+       registry_url: https://components.espressif.com
+       type: service
+-    version: 1.1.6
+-  espressif/esp_hosted:
+-    component_hash: 0dbfbec0c1cbb1bb854b16aa66457bb6b70debf677903134c769ef5874669803
++    version: 0.5.3
++  espressif/esp_cam_sensor:
++    component_hash: 4ed9e34055a7ac5d6c60552c21dfa470deaadb7eda8040d157c5f3314de8d2fd
+     dependencies:
++    - name: espressif/cmake_utilities
++      registry_url: https://components.espressif.com
++      require: private
++      version: 0.*
++    - name: espressif/esp_sccb_intf
++      registry_url: https://components.espressif.com
++      require: private
++      version: '>=0.0.5'
+     - name: idf
+       require: private
+       version: '>=5.3'
+     source:
+       registry_url: https://components.espressif.com/
+       type: service
+-    version: 2.13.1
+-  espressif/esp_serial_slave_link:
+-    component_hash: ac1776806de0a6e371c84e87898bb983e19ce62aa7f1e2e5c4a3b0234a575d2c
++    targets:
++    - esp32p4
++    - esp32s3
++    - esp32c3
++    - esp32c5
++    - esp32c6
++    - esp32c61
++    - esp32s31
++    version: 2.3.0
++  espressif/esp_h264:
++    component_hash: 40cb64e697a8cfd787453165f6ce54e1fb8601844448eb073d677b9f9fde071e
+     dependencies:
+     - name: idf
+       require: private
+-      version: '>=5.0'
++      version: '>=4.4'
+     source:
++      registry_url: https://components.espressif.com/
++      type: service
++    targets:
++    - esp32s3
++    - esp32p4
++    version: 1.3.0
++  espressif/esp_ipa:
++    component_hash: da24ae8139754b48af75a8c737b81e8eb7fc5a7af4ced5d70af1feb3a056838c
++    dependencies:
++    - name: espressif/cmake_utilities
+       registry_url: https://components.espressif.com
++      require: private
++      version: 0.*
++    - name: idf
++      require: private
++      version: '>=5.4'
++    source:
++      registry_url: https://components.espressif.com/
+       type: service
+-    version: 1.1.2
+-  espressif/esp_wifi_remote:
+-    component_hash: faa185898a843b9d7d0456e4094a3b5f1491a48ddd57ce0e5179e13ac6243f2c
++    targets:
++    - esp32p4
++    version: 2.2.0~1
++  espressif/esp_lcd_st7701:
++    component_hash: 924f346e36da39aaa38177e21bd360b5442abc792338fb64ad1e644481255898
+     dependencies:
+-    - name: espressif/esp_hosted
++    - name: espressif/cmake_utilities
+       registry_url: https://components.espressif.com
+       require: private
+-      rules:
+-      - if: target in [esp32h2, esp32p4]
+-      version: '>=2.11'
+-    - name: espressif/wifi_remote_over_eppp
++      version: 0.*
++    - name: idf
++      require: private
++      version: '>=5.4'
++    source:
++      registry_url: https://components.espressif.com/
++      type: service
++    targets:
++    - esp32s3
++    - esp32s31
++    - esp32p4
++    version: 2.0.2~2
++  espressif/esp_lcd_st7796:
++    component_hash: 528a864b7dd447aa78472680a1f3e294c8045b4e64d479d176c3c66aa6f7edee
++    dependencies:
++    - name: espressif/cmake_utilities
+       registry_url: https://components.espressif.com
+       require: private
+-      version: '>=0.1'
++      version: 0.*
++    - name: idf
++      require: private
++      version: '>=4.4'
++    source:
++      registry_url: https://components.espressif.com/
++      type: service
++    targets:
++    - esp32
++    - esp32s2
++    - esp32s3
++    - esp32p4
++    - esp32c3
++    version: 1.4.0
++  espressif/esp_sccb_intf:
++    component_hash: c071b189e49f40940722aea01a5489f873385cc39cd5b14012341135b85d1a9d
++    dependencies:
+     - name: idf
+       require: private
+       version: '>=5.3'
+     source:
+       registry_url: https://components.espressif.com/
+       type: service
+-    version: 1.6.5
+-  espressif/mdns:
+-    component_hash: 31117d76cae83a6d83ffd7f035f6fdae5bd05b914fc30b641afeb208b84de19a
++    version: 0.0.8
++  espressif/esp_video:
++    component_hash: 2391b4f34230cb1eeea23a0cb1920ae762bb9f0252d4947fe981154530519198
+     dependencies:
++    - name: espressif/cmake_utilities
++      registry_url: https://components.espressif.com
++      require: private
++      version: 0.*
++    - name: espressif/esp_cam_sensor
++      registry_url: https://components.espressif.com
++      require: private
++      version: 2.3.*
++    - name: espressif/esp_h264
++      registry_url: https://components.espressif.com
++      require: private
++      rules:
++      - if: target in [esp32p4]
++      version: 1.3.0
++    - name: espressif/esp_ipa
++      registry_url: https://components.espressif.com
++      require: private
++      rules:
++      - if: target in [esp32p4]
++      version: 2.2.*
+     - name: idf
+       require: private
+-      version: '>=5.0'
++      version: '>=5.4'
++    - name: espressif/usb_host_uvc
++      registry_url: https://components.espressif.com
++      require: private
++      rules:
++      - if: target in [esp32p4, esp32s3, esp32s31]
++      version: 2.5.*
+     source:
+       registry_url: https://components.espressif.com/
+       type: service
+-    version: 1.3.2
++    targets:
++    - esp32p4
++    - esp32s3
++    - esp32c3
++    - esp32c5
++    - esp32c6
++    - esp32c61
++    - esp32s31
++    version: 2.3.0
+   espressif/tinyusb:
+     component_hash: ee1c962cff61eb975d508258d509974d58031cc27ff0d6c4117a67a613a49594
+     dependencies:
+@@ -78,30 +171,71 @@ dependencies:
+     - esp32p4
+     - esp32h4
+     version: e4c0ec3caab3d9c25374de7047653b9ced8f14ff
+-  espressif/wifi_remote_over_eppp:
+-    component_hash: 1fd6968af20f0b19e421f6b519b0a8caf81d689afc3783b564c28559e45f66ef
++  espressif/usb:
++    component_hash: 1d90d7c7b0682dbfcc36f47cf5acf224a5cfb850a62f39cd86d3159cfec12a81
+     dependencies:
+-    - name: espressif/eppp_link
+-      registry_url: https://components.espressif.com
+-      require: private
+-      version: '>=0.1'
+     - name: idf
+       require: private
+-      version: '>=5.3'
++      version: '>=5.4'
+     source:
++      registry_url: https://components.espressif.com/
++      type: service
++    targets:
++    - esp32s2
++    - esp32s3
++    - esp32s31
++    - esp32p4
++    - esp32h4
++    - linux
++    version: 1.4.1
++  espressif/usb_host_uvc:
++    component_hash: 3dde9c89980212de1e394a29d3fe782a2988a08fd2a16af34eee6f642aab6ebe
++    dependencies:
++    - name: idf
++      require: private
++      version: '>=5.0'
++    - name: espressif/usb
+       registry_url: https://components.espressif.com
++      require: public
++      rules:
++      - if: idf_version >=6.0
++      - if: target not in ["linux"]
++      version: ^1.0.0
++    source:
++      registry_url: https://components.espressif.com/
+       type: service
+-    version: 0.3.3
++    targets:
++    - esp32s2
++    - esp32s3
++    - esp32p4
++    - esp32h4
++    - esp32s31
++    - linux
++    version: 2.5.1
+   idf:
+     source:
+       type: idf
+-    version: 5.5.6
++    version: 6.1.0
++  lvgl/lvgl:
++    component_hash: 184e532558c1c45fefed631f3e235423d22582aafb4630f3e8885c35281a49ae
++    dependencies: []
++    source:
++      registry_url: https://components.espressif.com/
++      type: service
++    version: 9.5.0
+ direct_dependencies:
+-- espressif/esp_hosted
+-- espressif/esp_wifi_remote
+-- espressif/mdns
++- espressif/esp_cam_sensor
++- espressif/esp_h264
++- espressif/esp_ipa
++- espressif/esp_lcd_st7701
++- espressif/esp_lcd_st7796
++- espressif/esp_sccb_intf
++- espressif/esp_video
+ - espressif/tinyusb
++- espressif/usb
++- espressif/usb_host_uvc
+ - idf
+-manifest_hash: 579949e8ed221fefd0c2158d6120aa6435fbc9d5b665a4800f43b8dc3f8de6c0
++- lvgl/lvgl
++manifest_hash: f5015ceb911cde728fa5534121995ae2db69029c48addfbcd9a05f51386a1269
+ target: esp32p4
+-version: 2.0.0
++version: 3.0.0
 diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
 index 8b0aada8b..e49ec7815 100644
 --- a/ports/esp32/machine_sdcard.c
@@ -212,7 +492,7 @@ index 8b0aada8b..e49ec7815 100644
      { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&sd_deinit_obj) },
      // block device protocol
 diff --git a/ports/esp32/main/idf_component.yml b/ports/esp32/main/idf_component.yml
-index 718552122..042dca41f 100644
+index 718552122..b28497aba 100644
 --- a/ports/esp32/main/idf_component.yml
 +++ b/ports/esp32/main/idf_component.yml
 @@ -1,7 +1,4 @@
@@ -223,7 +503,7 @@ index 718552122..042dca41f 100644
    espressif/tinyusb:
      rules:
        - if: "target in [esp32s2, esp32s3, esp32p4]"
-@@ -9,43 +6,43 @@ dependencies:
+@@ -9,43 +6,47 @@ dependencies:
      # Can be removed once fix is released in espressif/tinyusb
      git: https://github.com/micropython/tinyusb-espressif.git
      version: cherrypick/dwc2_zlp_fix
@@ -265,9 +545,13 @@ index 718552122..042dca41f 100644
 -    version: "~1.0.0"
 -    rules:
 -      - if: "idf_version >= 6.0 && target in [esp32, esp32p4]"
-+  # Krux: LVGL and the panel driver, at the versions kiss-signer locks.
++  # Krux: LVGL and the panel drivers, at the versions kiss-signer locks.
 +  lvgl/lvgl:
 +    version: "==9.5.0"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/esp_lcd_st7701:
++    version: "==2.0.2~2"
 +    rules:
 +      - if: "target in [esp32p4]"
 +  espressif/esp_lcd_st7796:

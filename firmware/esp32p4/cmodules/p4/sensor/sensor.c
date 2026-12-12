@@ -4,7 +4,8 @@
 // A picture lies as it does on the K210 boards: its long side along the
 // screen's long side, so it is upright when `lcd` is turned to landscape
 // and shows it. The sensor's own frame is upright on the portrait glass,
-// so a picture is that frame turned a quarter.
+// so a picture is that frame turned a quarter, and turned over as well on a
+// board whose sensor hands it out mirrored.
 #include <string.h>
 
 #include "py/mphal.h"
@@ -210,8 +211,8 @@ static mp_obj_t sensor_snapshot(void) {
     }
     const uint16_t *frame = (const uint16_t *)raw;
     // Sensor pixels a picture pixel covers, doubled to stay a whole number:
-    // 6 for QVGA and 3 for VGA with a frame 960 high. The picture's long
-    // side runs down the frame.
+    // 6 for QVGA and 3 for VGA with a frame 960 high, 4 and 2 with one 728
+    // high. The picture's long side runs down the frame.
     const uint32_t step2 = 2 * fh / (s_set.size == SIZE_VGA ? 640 : 320);
     if (step2 < 2 || w * step2 > 2 * fh || h * step2 > 2 * fw) {
         krux_camera_release();
@@ -227,7 +228,7 @@ static mp_obj_t sensor_snapshot(void) {
             uint16_t p = box == 1 ? *src : mean_of(src, fw, box);
             // turned a quarter: left to right on the glass is bottom to top
             // in the picture
-            const uint32_t y = s_set.vflip ? j : h - 1 - j;
+            const uint32_t y = s_set.vflip != KRUX_CAMERA_MIRRORED ? j : h - 1 - j;
             if (img->bpp == 2) {
                 ((uint16_t *)img->px)[y * w + x] = p;
             } else {

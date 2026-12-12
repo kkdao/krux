@@ -15,7 +15,9 @@
 #include "esp_video_isp_ioctl.h"
 #include "linux/videodev2.h"
 
+#include "krux_board.h"
 #include "krux_camera.h"
+#include "krux_light.h"
 
 // Two buffers: one being filled while the other is read.
 #define CAM_BUF_NUM 2
@@ -44,6 +46,56 @@ static bool fail(const char *fmt, ...) {
 const char *krux_camera_error(void) {
     return s_err;
 }
+
+static bool set_control(int fd, uint32_t class, uint32_t id, int32_t value) {
+    struct v4l2_ext_control c = {.id = id, .value = value};
+    struct v4l2_ext_controls cs = {.ctrl_class = class, .count = 1, .controls = &c};
+    return ioctl(fd, VIDIOC_S_EXT_CTRLS, &cs) == 0;
+}
+
+#if KRUX_CAMERA_NEEDS_LIGHT
+// The sensor takes an exposure in rows and a place in its list of gains,
+// and leaves both where they are until told again. krux_light.c decides.
+#define MAX_GAINS 256
+static krux_light_t s_light;
+static int32_t s_gains[MAX_GAINS];
+
+static bool light_init(void) {
+    struct v4l2_query_ext_ctrl rows = {.id = V4L2_CID_EXPOSURE}, gain = {.id = V4L2_CID_GAIN};
+    if (ioctl(s_cam.fd, VIDIOC_QUERY_EXT_CTRL, &rows) ||
+        ioctl(s_cam.fd, VIDIOC_QUERY_EXT_CTRL, &gain)) {
+        return fail("no exposure control");
+    }
+    int n = 0;
+    for (int64_t i = gain.minimum; i <= gain.maximum && n < MAX_GAINS; i++) {
+        struct v4l2_querymenu m = {.id = V4L2_CID_GAIN, .index = i};
+        if (ioctl(s_cam.fd, VIDIOC_QUERYMENU, &m)) {
+            break;
+        }
+        s_gains[n++] = (int32_t)m.value;
+    }
+    if (n == 0 || gain.minimum != 0 || s_gains[0] <= 0) {
+        return fail("no list of gains");
+    }
+    krux_light_init(&s_light, rows.minimum, rows.maximum, s_gains, n);
+    return true;
+}
+
+static bool light_set(void) {
+    int isp = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
+    if (isp < 0) {
+        return fail("no image processor device");
+    }
+    bool ok = set_control(s_cam.fd, V4L2_CID_CAMERA_CLASS, V4L2_CID_EXPOSURE, s_light.lines) &&
+        set_control(s_cam.fd, V4L2_CID_USER_CLASS, V4L2_CID_GAIN, s_light.gain) &&
+        set_control(isp, V4L2_CID_USER_CLASS, V4L2_CID_RED_BALANCE,
+        (int32_t)(s_light.red * V4L2_CID_RED_BALANCE_DEN)) &&
+        set_control(isp, V4L2_CID_USER_CLASS, V4L2_CID_BLUE_BALANCE,
+        (int32_t)(s_light.blue * V4L2_CID_BLUE_BALANCE_DEN));
+    close(isp);
+    return ok ? true : fail("set light failed");
+}
+#endif
 
 static bool cam_init(i2c_master_bus_handle_t bus) {
     if (!bus) {
@@ -99,6 +151,11 @@ static bool cam_init(i2c_master_bus_handle_t bus) {
         return fail("frame %ux%u does not fit its buffer", (unsigned)s_cam.w,
             (unsigned)s_cam.h);
     }
+#if KRUX_CAMERA_NEEDS_LIGHT
+    if (!light_init()) {
+        return false;
+    }
+#endif
     s_cam.inited = true;
     return true;
 }
@@ -163,6 +220,13 @@ bool krux_camera_grab(const uint8_t **px, uint32_t *w, uint32_t *h) {
         }
         // the frame was written behind the cache's back
         esp_cache_msync(s_cam.buf[b.index], s_cam.buf_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+#if KRUX_CAMERA_NEEDS_LIGHT
+        // a change that could not be set is worked out again from the next
+        // frames, and never a reason to lose this one
+        if (krux_light_frame(&s_light, (const uint16_t *)s_cam.buf[b.index], s_cam.w, s_cam.h)) {
+            light_set();
+        }
+#endif
         *px = s_cam.buf[b.index];
         *w = s_cam.w;
         *h = s_cam.h;
@@ -213,16 +277,22 @@ bool krux_camera_gamma(bool on) {
                                    .controls = &c};
     int err = ioctl(fd, VIDIOC_S_EXT_CTRLS, &cs);
     close(fd);
+#if KRUX_CAMERA_NEEDS_LIGHT
+    krux_light_curve(&s_light, on ? s_gamma_y : NULL);
+#endif
     return err == 0 ? true : fail("set gamma failed");
 }
 
-// The sensor drivers take the exposure control as their own auto exposure
-// target, not as a time.
 bool krux_camera_light(int level) {
-    struct v4l2_ext_control c = {.id = V4L2_CID_EXPOSURE, .value = level};
-    struct v4l2_ext_controls cs = {.ctrl_class = V4L2_CID_CAMERA_CLASS, .count = 1,
-                                   .controls = &c};
-    return ioctl(s_cam.fd, VIDIOC_S_EXT_CTRLS, &cs) == 0 ? true : fail("set light failed");
+#if KRUX_CAMERA_NEEDS_LIGHT
+    krux_light_level(&s_light, level);
+    return light_set();
+#else
+    // The OV5647's driver takes the exposure control as the sensor's own
+    // auto exposure target, not as a time.
+    return set_control(s_cam.fd, V4L2_CID_CAMERA_CLASS, V4L2_CID_EXPOSURE, level) ?
+        true : fail("set light failed");
+#endif
 }
 
 bool krux_camera_running(void) {
