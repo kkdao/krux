@@ -47,9 +47,11 @@ class SDHandler:
 
     def __enter__(self):
         # try to remount the SDCard, can take up to 500ms
-        # (the P4 boards have no SD card support yet, the listing below
-        # then fails as it does with no card in)
-        if not kboard.is_p4:
+        if kboard.is_p4:
+            import sd_slot
+
+            sd_slot.remount()
+        else:
             SDCard.remount()
 
         # this will raise an exception if not found (SD not mount)

@@ -43,6 +43,12 @@ def draw_splash():
 def check_for_updates():
     """Checks SD card, if a valid firmware is found asks if user wants to update the device"""
 
+    from krux.kboard import kboard
+
+    # These boards are updated over USB only
+    if kboard.is_p4:
+        return
+
     # Check if the SD card is inserted and contains a firmware before loading the firmware module
     try:
         os.stat("/sd/firmware.bin")

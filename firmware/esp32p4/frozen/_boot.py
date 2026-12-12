@@ -34,3 +34,12 @@ gc.collect()
 import sys
 
 sys.path[:] = [".frozen"]
+
+# Krux looks for its settings on the SD card before anything else, so a card
+# that is in has to be there by then. Krux asks for it again on every use.
+import sd_slot
+
+try:
+    sd_slot.remount()
+except OSError:
+    pass

@@ -141,6 +141,49 @@ index 058e1284f..952bc539d 100644
    # Enable the panic handler wrapper
    -Wl,--undefined=esp_panic_handler
    -Wl,--wrap=esp_panic_handler
+diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
+index 8b0aada8b..219fedbbb 100644
+--- a/ports/esp32/machine_sdcard.c
++++ b/ports/esp32/machine_sdcard.c
+@@ -484,6 +484,30 @@ static mp_obj_t sd_deinit(mp_obj_t self_in) {
+ }
+ static MP_DEFINE_CONST_FUN_OBJ_1(sd_deinit_obj, sd_deinit);
+ 
++// Krux: restart() makes ready the card that is in the slot now. A card that
++// answers to the number it was given is the one used before and is left as it
++// is, so this can be called before every access. Any other card, one that was
++// pulled and put back included, is started from the beginning: one data line
++// at the slow clock, where a card that just got its power listens.
++// Returns True for a card that was started, False for one left as it was.
++// With no card it raises OSError.
++static mp_obj_t sd_restart(mp_obj_t self_in) {
++    sdcard_card_obj_t *self = self_in;
++    if ((self->flags & SDCARD_CARD_FLAGS_CARD_INIT_DONE)
++        && sdmmc_get_status(&self->card) == ESP_OK) {
++        return mp_const_false;
++    }
++    #if SOC_SDMMC_HOST_SUPPORTED
++    if (!(self->host.flags & SDMMC_HOST_FLAG_SPI)) {
++        check_esp_err(sdmmc_host_set_bus_width(self->host.slot, 1));
++        check_esp_err(sdmmc_host_set_card_clk(self->host.slot, SDMMC_FREQ_PROBING));
++    }
++    #endif
++    check_esp_err(sdcard_ensure_card_init(self, true));
++    return mp_const_true;
++}
++static MP_DEFINE_CONST_FUN_OBJ_1(sd_restart_obj, sd_restart);
++
+ static mp_obj_t sd_info(mp_obj_t self_in) {
+     sdcard_card_obj_t *self = self_in;
+     // We could potential return a great deal more SD card data but it
+@@ -581,6 +605,7 @@ static MP_DEFINE_CONST_FUN_OBJ_3(machine_sdcard_ioctl_obj, machine_sdcard_ioctl)
+ 
+ static const mp_rom_map_elem_t machine_sdcard_locals_dict_table[] = {
+     { MP_ROM_QSTR(MP_QSTR_info), MP_ROM_PTR(&sd_info_obj) },
++    { MP_ROM_QSTR(MP_QSTR_restart), MP_ROM_PTR(&sd_restart_obj) },
+     { MP_ROM_QSTR(MP_QSTR___del__), MP_ROM_PTR(&sd_deinit_obj) },
+     { MP_ROM_QSTR(MP_QSTR_deinit), MP_ROM_PTR(&sd_deinit_obj) },
+     // block device protocol
 diff --git a/ports/esp32/main/idf_component.yml b/ports/esp32/main/idf_component.yml
 index 718552122..042dca41f 100644
 --- a/ports/esp32/main/idf_component.yml

@@ -71,3 +71,28 @@ def test_sd_card_dir_not_exists(m5stickv, mocker_sd_card_dir_not_exist):
     from krux.sd_card import SDHandler
 
     assert not SDHandler.dir_exists("adir")
+
+
+def test_p4_sd_remount(mocker, p4_ws35, mocker_sd_card_ok):
+    import sys
+    import machine
+    from krux.sd_card import SDHandler
+
+    slot = mocker.MagicMock()
+    mocker.patch.dict(sys.modules, sd_slot=slot)
+    with SDHandler() as sd:
+        sd.read("afile")
+    slot.remount.assert_called_once()
+    machine.SDCard.remount.assert_not_called()
+
+
+def test_p4_no_sd_card(mocker, p4_ws35):
+    import sys
+    from krux.sd_card import SDHandler
+
+    slot = mocker.MagicMock()
+    slot.remount.side_effect = OSError
+    mocker.patch.dict(sys.modules, sd_slot=slot)
+    with pytest.raises(OSError):
+        with SDHandler():
+            pass
