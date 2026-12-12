@@ -183,3 +183,62 @@ def test_stop_sensor(mocker, multiple_devices):
 
     krux.camera.gc.collect.assert_called()
     krux.camera.sensor.run.assert_called_with(0)
+
+
+def test_p4_scan_settings(mocker, p4_ws35):
+    """The P4 arm sets light and smoothing, and writes no registers"""
+    import sensor
+    from krux.camera import (
+        Camera,
+        ANTI_GLARE_MODE,
+        QR_SCAN_MODE,
+        ZOOMED_MODE,
+        P4_LIGHT_DEFAULT,
+        P4_LIGHT_ANTI_GLARE,
+        OV5647_ID,
+    )
+
+    sensor.get_id.return_value = OV5647_ID
+    write_reg = mocker.patch.object(sensor, "__write_reg", create=True)
+    c = Camera()
+    assert c.cam_id == OV5647_ID
+    assert c.mode == QR_SCAN_MODE
+    assert c.has_mode_control()
+    sensor.light.assert_called_once_with(P4_LIGHT_DEFAULT)
+    sensor.smooth.assert_called_once_with(True)
+    sensor.set_hmirror.assert_not_called()
+    sensor.set_vflip.assert_not_called()
+
+    sensor.light.reset_mock()
+    assert c.toggle_camera_mode() == ANTI_GLARE_MODE
+    sensor.light.assert_called_once_with(P4_LIGHT_ANTI_GLARE)
+
+    sensor.light.reset_mock()
+    assert c.toggle_camera_mode() == ZOOMED_MODE
+    sensor.set_framesize.assert_called_with(sensor.VGA)
+    sensor.set_windowing.assert_called_once_with((0, 0, 320, 240))
+    sensor.light.assert_called_once_with(P4_LIGHT_DEFAULT)
+
+    assert c.toggle_camera_mode() == QR_SCAN_MODE
+    sensor.set_framesize.assert_called_with(sensor.QVGA)
+    sensor.set_windowing.assert_called_once()
+    write_reg.assert_not_called()
+
+
+def test_p4_entropy_keeps_sensor_defaults(mocker, p4_ws35):
+    """Noise is not smoothed out of a picture entropy is made from"""
+    import sensor
+    from krux.camera import Camera, ENTROPY_MODE, QR_SCAN_MODE
+
+    c = Camera()
+    sensor.reset_mock()
+    c.initialize_run(mode=ENTROPY_MODE)
+    sensor.reset.assert_called_once()
+    sensor.smooth.assert_not_called()
+    sensor.light.assert_not_called()
+    sensor.run.assert_called_with(1)
+
+    # scanning after it sets its own again
+    c.initialize_run()
+    assert c.mode == QR_SCAN_MODE
+    sensor.smooth.assert_called_once_with(True)

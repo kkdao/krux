@@ -3,6 +3,7 @@ import pytest
 from tests.shared_mocks import (
     DeflateIO,
     board_amigo,
+    board_p4_ws35,
     board_dock,
     board_cube,
     board_m5stickv,
@@ -135,6 +136,19 @@ def amigo(monkeypatch, mp_modules):
     import sys
 
     monkeypatch.setitem(sys.modules, "board", board_amigo())
+    reset_krux_modules()
+
+
+@pytest.fixture
+def p4_ws35(mocker, monkeypatch, mp_modules):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "board", board_p4_ws35())
+    monkeypatch.setitem(sys.modules, "p4hw", mocker.MagicMock())
+    lcd = sys.modules["lcd"]
+    lcd.width.return_value = 320
+    lcd.height.return_value = 480
+    lcd.text_width.side_effect = lambda text, font: len(text) * 7
     reset_krux_modules()
 
 

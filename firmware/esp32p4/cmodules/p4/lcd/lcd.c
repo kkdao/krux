@@ -15,8 +15,8 @@
 //  - a line stops one pixel short of its end point and fill_rectangle
 //    covers exactly w by h pixels
 //
-// Not here yet: display() for camera frames and images, which comes with
-// the `image` module, and drawing while turned to landscape.
+// Not here yet: drawing while turned to landscape. Only display() follows
+// the rotation, everything else draws upright.
 #include <string.h>
 
 #include "py/obj.h"
@@ -30,6 +30,7 @@
 
 #include "krux_board.h"
 #include "krux_icons.h"
+#include "krux_image.h"
 
 // The handler task's stack. It renders the canvas into the display's
 // buffers, never a page.
@@ -658,34 +659,105 @@ static mp_obj_t lcd_draw_qr_code_binary(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_qr_code_binary_obj, 4, 7, lcd_draw_qr_code_binary);
 
-// draw_rgb565(x, y, w, h, pixels): copies pixels as the camera gives them
-// onto the canvas, cut off at the screen's edges. Not a MaixPy call, it
-// stands in until display() is here.
-static mp_obj_t lcd_draw_rgb565(size_t n_args, const mp_obj_t *args) {
-    (void)n_args;
+// display(img, oft=(x, y), roi=(x, y, w, h)): puts a picture, or the part
+// of it roi names, on the screen at oft, cut off at the screen's edges.
+// Without oft it goes in the middle. Places are counted in the rotation
+// now set, so on the side x runs down the upright screen, and 2 and 0 are
+// half a turn apart.
+static mp_obj_t lcd_display(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
+    enum { ARG_img, ARG_oft, ARG_roi };
+    static const mp_arg_t allowed[] = {
+        {MP_QSTR_img, MP_ARG_REQUIRED | MP_ARG_OBJ, {.u_obj = MP_OBJ_NULL}},
+        {MP_QSTR_oft, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = mp_const_none}},
+        {MP_QSTR_roi, MP_ARG_KW_ONLY | MP_ARG_OBJ, {.u_obj = mp_const_none}},
+    };
+    mp_arg_val_t args[MP_ARRAY_SIZE(allowed)];
+    mp_arg_parse_all(n_args, pos_args, kw_args, MP_ARRAY_SIZE(allowed), allowed, args);
     need_init();
-    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
-    mp_int_t w = mp_obj_get_int(args[2]), h = mp_obj_get_int(args[3]);
-    mp_buffer_info_t buf;
-    mp_get_buffer_raise(args[4], &buf, MP_BUFFER_READ);
-    if (w <= 0 || h <= 0 || x < 0 || y < 0 || buf.len < (size_t)w * h * 2) {
-        mp_raise_ValueError(MP_ERROR_TEXT("pixels do not match the size"));
+    const krux_image_obj_t *img = krux_image_get(args[ARG_img].u_obj);
+    mp_obj_t *items;
+
+    // the part of the picture, cut to the picture
+    mp_int_t rx = 0, ry = 0, rw = img->w, rh = img->h;
+    if (args[ARG_roi].u_obj != mp_const_none) {
+        mp_obj_get_array_fixed_n(args[ARG_roi].u_obj, 4, &items);
+        rx = mp_obj_get_int(items[0]);
+        ry = mp_obj_get_int(items[1]);
+        rw = mp_obj_get_int(items[2]);
+        rh = mp_obj_get_int(items[3]);
+        if (rx < 0 || ry < 0 || rx >= img->w || ry >= img->h || rw < 1 || rh < 1) {
+            mp_raise_ValueError(MP_ERROR_TEXT("roi is outside the picture"));
+        }
+        rw = MIN(rw, img->w - rx);
+        rh = MIN(rh, img->h - ry);
     }
-    mp_int_t cw = x + w > SCR_W ? SCR_W - x : w;
-    mp_int_t ch = y + h > SCR_H ? SCR_H - y : h;
-    if (cw <= 0 || ch <= 0) {
+
+    // where it goes, cut to the screen
+    const mp_int_t sw = upright() ? SCR_W : SCR_H, sh = upright() ? SCR_H : SCR_W;
+    mp_int_t x = (sw - rw) / 2, y = (sh - rh) / 2;
+    if (args[ARG_oft].u_obj != mp_const_none) {
+        mp_obj_get_array_fixed_n(args[ARG_oft].u_obj, 2, &items);
+        x = mp_obj_get_int(items[0]);
+        y = mp_obj_get_int(items[1]);
+    }
+    if (x < 0) {
+        rx -= x;
+        rw += x;
+        x = 0;
+    }
+    if (y < 0) {
+        ry -= y;
+        rh += y;
+        y = 0;
+    }
+    if (x >= sw || y >= sh || rw <= 0 || rh <= 0) {
         return mp_const_none;
     }
-    const uint16_t *src = buf.buf;
-    lock();
-    for (mp_int_t row = 0; row < ch; row++) {
-        memcpy(s_pixels + (y + row) * SCR_W + x, src + row * w, (size_t)cw * 2);
+    rw = MIN(rw, sw - x);
+    rh = MIN(rh, sh - y);
+
+    // The first pixel's place on the upright canvas, and how far one step
+    // along a picture row and one row down move from there.
+    mp_int_t cx = x, cy = y, along = 1, down = SCR_W;
+    if (s_rotation == 2) {
+        cx = SCR_W - 1 - y;
+        cy = x;
+        along = SCR_W;
+        down = -1;
+    } else if (s_rotation == 0) {
+        cx = y;
+        cy = SCR_H - 1 - x;
+        along = -SCR_W;
+        down = 1;
     }
-    changed(x, y, x + cw - 1, y + ch - 1);
+    lock();
+    for (mp_int_t j = 0; j < rh; j++) {
+        uint16_t *dst = s_pixels + cy * SCR_W + cx + j * down;
+        const size_t first = (size_t)(ry + j) * img->w + rx;
+        if (img->bpp == 2) {
+            const uint16_t *src = (const uint16_t *)img->px + first;
+            for (mp_int_t i = 0; i < rw; i++, dst += along) {
+                *dst = src[i];
+            }
+        } else {
+            const uint8_t *src = img->px + first;
+            for (mp_int_t i = 0; i < rw; i++, dst += along) {
+                uint16_t v = src[i];
+                *dst = ((v >> 3) << 11) | ((v >> 2) << 5) | (v >> 3);
+            }
+        }
+    }
+    if (upright()) {
+        changed(cx, cy, cx + rw - 1, cy + rh - 1);
+    } else if (s_rotation == 2) {
+        changed(cx - rh + 1, cy, cx, cy + rw - 1);
+    } else {
+        changed(cx, cy - rw + 1, cx + rh - 1, cy);
+    }
     unlock();
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_rgb565_obj, 5, 5, lcd_draw_rgb565);
+static MP_DEFINE_CONST_FUN_OBJ_KW(lcd_display_obj, 1, lcd_display);
 
 // ---- for board tests ----
 
@@ -935,7 +1007,7 @@ static const mp_rom_map_elem_t lcd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_draw_outline), MP_ROM_PTR(&lcd_draw_outline_obj)},
     {MP_ROM_QSTR(MP_QSTR_draw_circle), MP_ROM_PTR(&lcd_draw_circle_obj)},
     {MP_ROM_QSTR(MP_QSTR_draw_qr_code_binary), MP_ROM_PTR(&lcd_draw_qr_code_binary_obj)},
-    {MP_ROM_QSTR(MP_QSTR_draw_rgb565), MP_ROM_PTR(&lcd_draw_rgb565_obj)},
+    {MP_ROM_QSTR(MP_QSTR_display), MP_ROM_PTR(&lcd_display_obj)},
     {MP_ROM_QSTR(MP_QSTR_get_pixel), MP_ROM_PTR(&lcd_get_pixel_obj)},
     {MP_ROM_QSTR(MP_QSTR_count_not), MP_ROM_PTR(&lcd_count_not_obj)},
     {MP_ROM_QSTR(MP_QSTR_flush_count), MP_ROM_PTR(&lcd_flush_count_obj)},

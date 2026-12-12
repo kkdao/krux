@@ -444,6 +444,24 @@ def board_m5stickv():
     )
 
 
+def board_p4_ws35():
+    return mock.MagicMock(
+        config={
+            "type": "p4_ws35",
+            "lcd": {"height": 320, "width": 480, "invert": 0, "lcd_type": 0},
+            "board_info": {},
+            "krux": {
+                "pins": {"TOUCH_IRQ": 50, "I2C_SDA": 7, "I2C_SCL": 8},
+                "display": {
+                    "touch": True,
+                    "font": [12, 24],
+                    "font_wide": [24, 24],
+                },
+            },
+        }
+    )
+
+
 def board_amigo():
     return mock.MagicMock(
         config={

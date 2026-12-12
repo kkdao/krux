@@ -23,4 +23,9 @@ void krux_camera_release(void);
 // The curve is the one kiss-signer scans with.
 bool krux_camera_gamma(bool on);
 
+// The brightness the sensor's own exposure control aims for, 2 to 235 on
+// the OV5647, which starts at 0x50. Only while streaming.
+bool krux_camera_light(int level);
+
+bool krux_camera_running(void);
 void krux_camera_stop(void);

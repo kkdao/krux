@@ -22,7 +22,12 @@
 import board
 import time
 from krux.pages import Page
-from krux.display import FONT_HEIGHT, MINIMAL_PADDING, BOTTOM_LINE
+from krux.display import (
+    FONT_HEIGHT,
+    MINIMAL_PADDING,
+    BOTTOM_LINE,
+    P4_PICTURE_BOTTOM,
+)
 from krux.buttons import PRESSED
 from krux.themes import theme
 from krux.qr import QRPartParser, FORMAT_UR
@@ -45,6 +50,8 @@ class QRCodeCapture(Page):
         self.progress_bar_offset_y = {"cube": 225, "m5stickv": 210, "amigo": 380}.get(
             board.config["type"], 305
         )
+        if kboard.is_p4:
+            self.progress_bar_offset_y = P4_PICTURE_BOTTOM + 16
 
     def light_control(self):
         """Controls the light based on the user input"""
@@ -52,6 +59,29 @@ class QRCodeCapture(Page):
             self.ctx.light.turn_on()
         else:
             self.ctx.light.turn_off()
+
+    def p4_buttons(self):
+        """Draws the buttons of the P4 boards, which have none of their own:
+        the left one leaves, the right one names the camera mode in use and
+        changes it"""
+        from krux import style_p4
+
+        mode = t("Standard mode")
+        if self.ctx.camera.mode == ANTI_GLARE_MODE:
+            mode = t("Anti-glare mode")
+        elif self.ctx.camera.mode == ZOOMED_MODE:
+            mode = t("Zoomed mode")
+        style_p4.camera_buttons(self.ctx, t("Back"), mode)
+
+    def p4_leave(self):
+        """Acts on a touch on the P4 boards. True when the user leaves."""
+        from krux import style_p4
+
+        touched = style_p4.camera_touch(self.ctx)
+        if touched == style_p4.TOUCH_RIGHT:
+            self.ctx.camera.toggle_camera_mode()
+            self.p4_buttons()
+        return touched == style_p4.TOUCH_LEFT
 
     def mode_control(self):
         """Controls camera mode based on the user input"""
@@ -124,7 +154,7 @@ class QRCodeCapture(Page):
 
         self.ctx.display.to_landscape()
 
-    def qr_capture_loop(self):
+    def qr_capture_loop(self):  # pylint: disable=R0912
         """Captures either singular or animated QRs and parses their contents"""
 
         self.ctx.display.clear()
@@ -144,9 +174,13 @@ class QRCodeCapture(Page):
         offset_y = (
             MINIMAL_PADDING if not kboard.is_amigo else BOTTOM_LINE - FONT_HEIGHT * 2
         )
-        title_lines = self.ctx.display.draw_hcentered_text(
-            t("Press PAGE to toggle mode"), offset_y
-        )
+        if kboard.is_p4:
+            title_lines = 0
+            self.p4_buttons()
+        else:
+            title_lines = self.ctx.display.draw_hcentered_text(
+                t("Press PAGE to toggle mode"), offset_y
+            )
         self.ctx.display.to_landscape()
 
         # Cache end time for message display to avoid repeated addition
@@ -170,7 +204,10 @@ class QRCodeCapture(Page):
                     break
 
             # Exit the capture loop with TOUCH or PAGE_PREV (except yahboom)
-            if self.ctx.input.touch_event() or (
+            if kboard.is_p4:
+                if self.p4_leave():
+                    break
+            elif self.ctx.input.touch_event() or (
                 not kboard.is_yahboom and page_prev_event
             ):
                 break
@@ -213,6 +250,8 @@ class QRCodeCapture(Page):
         if self.ctx.light:
             self.ctx.light.turn_off()
         self.ctx.display.to_portrait()
+        if kboard.is_p4:
+            self.ctx.input.touch.clear_regions()
 
         if parser.is_complete():
             return qr_str_to_bytes(parser.result()), parser.format

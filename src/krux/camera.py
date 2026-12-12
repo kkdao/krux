@@ -30,6 +30,7 @@ OV2640_ID = 0x2642  # Lenses, vertical flip - Embed Fire
 OV7740_ID = 0x7742  # No lenses, no Flip - M5sitckV, Amigo
 GC0328_ID = 0x9D  # Dock
 GC2145_ID = 0x45  # Yahboom, WonderK
+OV5647_ID = 0x5647  # ESP32-P4 boards
 
 QR_SCAN_MODE = 0
 ANTI_GLARE_MODE = 1
@@ -68,6 +69,11 @@ LUM_TH = {
     (GC0328_ID, BINARY_GRID_MODE): 0x70,
     (GC0328_ID, ZOOMED_MODE): 0x55,
 }
+
+# What the P4 boards' sensor aims its own exposure control at. Scanning
+# takes half of its default, for a shorter exposure and less blur.
+P4_LIGHT_DEFAULT = 0x28
+P4_LIGHT_ANTI_GLARE = 0x14
 
 
 class Camera:
@@ -181,12 +187,28 @@ class Camera:
         # Center weight mode = 7, default=0x01 (center mode = 0)
         sensor.__write_reg(0x0C, 0x71)
 
+    def _config_p4(self):
+        """Light and noise settings for scanning on the P4 boards. The
+        sensor module does the rest, no registers are written from here.
+        Entropy mode keeps what sensor.reset() sets: the sensor's default
+        light, and noise left in the picture."""
+        sensor.light(
+            P4_LIGHT_ANTI_GLARE if self.mode == ANTI_GLARE_MODE else P4_LIGHT_DEFAULT
+        )
+        sensor.smooth(True)
+        sensor.skip_frames()
+
     def has_mode_control(self):
         """Returns whether the camera has anti-glare functionality"""
+        if kboard.is_p4:
+            return True
         return self.cam_id in (OV7740_ID, OV2640_ID, GC2145_ID, GC0328_ID)
 
     def luminosity_threshold(self):
         """Configures the luminosity thresholds for the camera"""
+        if kboard.is_p4:
+            self._config_p4()
+            return
         config_map = {
             GC0328_ID: self._config_gc0328_lum,
             OV2640_ID: self._config_ovxx40_lum,
@@ -329,7 +351,11 @@ class Camera:
 
     def zoom_mode(self):
         """Zooms in the camera to the center of the image"""
-        if self.cam_id == GC2145_ID:
+        if kboard.is_p4:
+            # the middle of a picture with twice the pixels
+            sensor.set_framesize(sensor.VGA)
+            sensor.set_windowing((0, 0, 320, 240))
+        elif self.cam_id == GC2145_ID:
             self._gc2145_crop()
         elif self.cam_id == GC0328_ID:
             self._gc0328_crop()
@@ -346,7 +372,9 @@ class Camera:
             self.mode = ZOOMED_MODE
         elif self.mode == ZOOMED_MODE:
             # Turn off zoomed mode
-            if self.cam_id in (GC0328_ID, GC2145_ID, OV2640_ID):
+            if kboard.is_p4:
+                sensor.set_framesize(sensor.QVGA)
+            elif self.cam_id in (GC0328_ID, GC2145_ID, OV2640_ID):
                 sensor.run(0)
                 sensor.set_framesize(sensor.QVGA)
                 sensor.set_windowing((0, 0, 320, 240))

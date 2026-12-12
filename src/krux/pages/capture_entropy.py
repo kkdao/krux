@@ -22,7 +22,12 @@
 
 import math
 from krux.pages import Page
-from krux.display import FONT_HEIGHT, BOTTOM_LINE, BOTTOM_PROMPT_LINE
+from krux.display import (
+    FONT_HEIGHT,
+    BOTTOM_LINE,
+    BOTTOM_PROMPT_LINE,
+    P4_PICTURE_BOTTOM,
+)
 from krux.krux_settings import t
 from krux.themes import theme
 from krux.kboard import kboard
@@ -60,6 +65,8 @@ class CameraEntropy(Page):
         self.y_label_offset = BOTTOM_LINE - (LABEL_LINES - 1) * FONT_HEIGHT
         if kboard.is_amigo:
             self.y_label_offset = BOTTOM_PROMPT_LINE
+        elif kboard.is_p4:
+            self.y_label_offset = P4_PICTURE_BOTTOM + 8
         # Updated with how many lines the prefix actually took when it is drawn
         self.y_status_offset = self.y_label_offset + (LABEL_LINES - 1) * FONT_HEIGHT
 
@@ -68,6 +75,15 @@ class CameraEntropy(Page):
         Returns PROCEED if user pressed ENTER or touched the screen,
         CANCEL if user pressed PAGE or PAGE_PREV, 0 otherwise
         """
+        if kboard.is_p4:
+            from krux import style_p4
+
+            touched = style_p4.camera_touch(self.ctx)
+            if touched is None:
+                return NOT_PRESSED
+            if touched == style_p4.TOUCH_LEFT:
+                return CANCEL_PRESSED
+            return PROCEED_PRESSED
         if self.ctx.input.enter_event() or self.ctx.input.touch_event(
             validate_position=False
         ):
@@ -158,10 +174,18 @@ class CameraEntropy(Page):
         from krux.format import replace_decimal_separator, generate_thousands_separator
 
         self.ctx.display.clear()
-        self.ctx.display.draw_centered_text(t("TOUCH or ENTER to capture"))
+        self.ctx.display.draw_centered_text(
+            t("Loading Camera…") if kboard.is_p4 else t("TOUCH or ENTER to capture")
+        )
         self.ctx.display.to_landscape()
         self.ctx.camera.initialize_run(mode=ENTROPY_MODE)
         self.ctx.display.clear()
+        if kboard.is_p4:
+            from krux import style_p4
+
+            style_p4.camera_buttons(
+                self.ctx, t("Back"), style_p4.capture_label(), picture=True
+            )
 
         command = 0
 
@@ -181,6 +205,8 @@ class CameraEntropy(Page):
             self.ctx.display.render_image(img, extra_bottom_lines=LABEL_LINES - 1)
 
         self.ctx.display.to_portrait()
+        if kboard.is_p4:
+            self.ctx.input.touch.clear_regions()
         gc.collect()
         sensor.run(0)
 

@@ -46,6 +46,12 @@ STATUS_BAR_HEIGHT = (
     FONT_HEIGHT + 1 if kboard.has_minimal_display else FONT_HEIGHT + MINIMAL_PADDING
 )
 
+# Where the camera's picture is on the P4 boards, on the upright screen
+P4_PICTURE_TOP = 16
+P4_PICTURE_WIDTH = 240
+P4_PICTURE_HEIGHT = 320
+P4_PICTURE_BOTTOM = P4_PICTURE_TOP + P4_PICTURE_HEIGHT
+
 FLASH_MSG_TIME = 2000
 
 M5STICKV_WIDTH = 135
@@ -565,6 +571,16 @@ class Display:
         # Initialize offset and region components
         offset_x, offset_y = 0, 0
         region_x, region_y, region_w, region_h = 8, 0, 304, 240
+
+        if kboard.is_p4:
+            # One place on every camera page, with room for text and
+            # buttons below it
+            lcd.display(
+                img,
+                oft=(P4_PICTURE_TOP, (self.width() - P4_PICTURE_WIDTH) // 2),
+                roi=(0, 0, P4_PICTURE_HEIGHT, P4_PICTURE_WIDTH),
+            )
+            return
 
         if kboard.is_amigo:
             offset_x = 40 if self.flipped_x_coordinates else 120

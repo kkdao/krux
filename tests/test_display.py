@@ -1156,3 +1156,26 @@ def test_offset(mocker, multiple_devices):
     else:
         assert d.qr_offset() == d.width() + MINIMAL_PADDING
     assert d.qr_offset(10) == 10 + MINIMAL_PADDING
+
+
+def test_render_image_p4(mocker, p4_ws35):
+    """One place for the picture, whatever text a page asks room for"""
+    mocker.patch("krux.display.lcd", new=mocker.MagicMock())
+    import krux
+    from krux.display import Display
+
+    d = Display()
+    krux.display.lcd.width.return_value = 480
+    krux.display.lcd.height.return_value = 320
+    d.portrait = False
+    img = mocker.MagicMock()
+    for kwargs in (
+        {},
+        {"title_lines": 1},
+        {"title_lines": 1, "double_subtitle": True, "extra_bottom_lines": 1},
+    ):
+        krux.display.lcd.display.reset_mock()
+        d.render_image(img, **kwargs)
+        krux.display.lcd.display.assert_called_once_with(
+            img, oft=(16, 40), roi=(0, 0, 320, 240)
+        )

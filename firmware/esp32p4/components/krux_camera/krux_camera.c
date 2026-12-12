@@ -215,3 +215,16 @@ bool krux_camera_gamma(bool on) {
     close(fd);
     return err == 0 ? true : fail("set gamma failed");
 }
+
+// The sensor drivers take the exposure control as their own auto exposure
+// target, not as a time.
+bool krux_camera_light(int level) {
+    struct v4l2_ext_control c = {.id = V4L2_CID_EXPOSURE, .value = level};
+    struct v4l2_ext_controls cs = {.ctrl_class = V4L2_CID_CAMERA_CLASS, .count = 1,
+                                   .controls = &c};
+    return ioctl(s_cam.fd, VIDIOC_S_EXT_CTRLS, &cs) == 0 ? true : fail("set light failed");
+}
+
+bool krux_camera_running(void) {
+    return s_cam.streaming;
+}

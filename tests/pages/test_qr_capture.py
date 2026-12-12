@@ -280,3 +280,77 @@ def test_qr_str_to_bytes(mocker, m5stickv):
     input_data = "Hello, world! Привет, мир! こんにちは世界！"
     print("encoded:", input_data.encode())
     assert qr_str_to_bytes(input_data) == input_data
+
+
+def _p4_context(mocker, touches):
+    """A context whose touches are the area indexes given, None for no touch"""
+    ctx = mocker.MagicMock()
+    ctx.display.width.return_value = 320
+    ctx.display.height.return_value = 480
+    ctx.light = None
+    ctx.camera.mode = 0
+    ctx.input.enter_event.return_value = False
+    ctx.input.page_event.return_value = False
+    ctx.input.page_prev_event.return_value = False
+    ctx.input.touch_event.side_effect = [t is not None for t in touches]
+    ctx.input.touch.current_index.side_effect = [t for t in touches if t is not None]
+    return ctx
+
+
+def _drawn(lcd):
+    return [c.args[2] for c in lcd.text.call_args_list]
+
+
+def test_p4_leave_scan(mocker, p4_ws35):
+    import lcd
+    from krux.pages.qr_capture import QRCodeCapture
+
+    ctx = _p4_context(mocker, [None, None, 0])
+    ctx.camera.snapshot = snapshot_generator(outcome=DONT_FIND_ANYTHING)
+
+    assert QRCodeCapture(ctx).qr_capture_loop() == (None, None)
+    ctx.camera.stop_sensor.assert_called_once()
+    ctx.camera.toggle_camera_mode.assert_not_called()
+    ctx.input.touch.clear_regions.assert_called_once()
+    # nothing about a PAGE button
+    ctx.display.draw_hcentered_text.assert_not_called()
+    assert _drawn(lcd) == ["Back", "Standard mode"]
+
+
+def test_p4_scan_modes(mocker, p4_ws35):
+    import lcd
+    from krux.pages.qr_capture import QRCodeCapture
+
+    ctx = _p4_context(mocker, [1, 1, 1, 0])
+    ctx.camera.snapshot = snapshot_generator(outcome=DONT_FIND_ANYTHING)
+
+    def toggle():
+        ctx.camera.mode = {0: 1, 1: 4, 4: 0}[ctx.camera.mode]
+
+    ctx.camera.toggle_camera_mode.side_effect = toggle
+    QRCodeCapture(ctx).qr_capture_loop()
+    names = [text for text in _drawn(lcd) if text != "Back"]
+    assert names == [
+        "Standard mode",
+        "Anti-glare mode",
+        "Zoomed mode",
+        "Standard mode",
+    ]
+
+
+def test_p4_reads_animated_qr(mocker, p4_ws35, tdata):
+    from krux.pages.qr_capture import QRCodeCapture
+    from krux.qr import FORMAT_PMOFN
+
+    ctx = _p4_context(mocker, [None] * 50)
+    ctx.camera.snapshot = snapshot_generator(
+        outcome=SNAP_ANIMATED_QR, animated_qr=tdata.TEST_PARTS_FORMAT_PMOFN
+    )
+    page = QRCodeCapture(ctx)
+    result, qr_format = page.qr_capture_loop()
+    assert result == tdata.TEST_DATA_B58
+    assert qr_format == FORMAT_PMOFN
+    # the bar is between the picture and the buttons
+    bars = [c.args[1] for c in ctx.display.fill_rectangle.call_args_list]
+    assert bars and all(336 <= y and y + 15 < 408 for y in bars)
+    ctx.input.touch.clear_regions.assert_called_once()

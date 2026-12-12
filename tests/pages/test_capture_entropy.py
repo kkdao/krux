@@ -357,3 +357,57 @@ def test_entropy_measurement_update_state_3(amigo, mocker):
     result = camera_entropy.capture()
     expected_hash = hashlib.sha256(IMAGE_TO_HASH).digest()
     assert result == expected_hash
+
+
+def _p4_context(mocker, touches):
+    """A context whose touches are the area indexes given, None for no touch"""
+    ctx = mocker.MagicMock()
+    ctx.display.width.return_value = 320
+    ctx.display.height.return_value = 480
+    ctx.display.draw_hcentered_text.return_value = 1
+    ctx.light = None
+    ctx.input.enter_event.return_value = False
+    ctx.input.page_event.return_value = False
+    ctx.input.page_prev_event.return_value = False
+    ctx.input.touch_event.side_effect = [t is not None for t in touches]
+    ctx.input.touch.current_index.side_effect = [t for t in touches if t is not None]
+    return ctx
+
+
+def test_p4_cancel_capture(p4_ws35, mocker):
+    from krux.pages.capture_entropy import CameraEntropy
+
+    mocker.patch(
+        "krux.camera.sensor.snapshot", new=snapshot_generator(outcome=SNAP_SUCCESS)
+    )
+    ctx = _p4_context(mocker, [None, None, 0])
+    page = CameraEntropy(ctx)
+    page.flash_text = mocker.MagicMock()
+
+    assert page.capture() is None
+    page.flash_text.assert_called_once_with("Capture cancelled")
+
+    # no button names this board does not have
+    texts = [c.args[0] for c in ctx.display.draw_centered_text.call_args_list]
+    assert not any("ENTER" in text for text in texts)
+
+    # both buttons and the picture answer, and none of it stays behind
+    areas = ctx.input.touch.set_rects.call_args.args[0]
+    assert len(areas) == 3
+    assert areas[0][1] >= 336 + 8 + 2 * 24  # below the picture and the estimate
+    ctx.input.touch.clear_regions.assert_called_once()
+
+
+def test_p4_capture_by_button_or_picture(p4_ws35, mocker):
+    from krux.pages.capture_entropy import CameraEntropy
+
+    mocker.patch(
+        "krux.camera.sensor.snapshot", new=snapshot_generator(outcome=SNAP_SUCCESS)
+    )
+    mocker.patch("shannon.entropy_img16b", return_value=10)
+    for area in (1, 2):
+        ctx = _p4_context(mocker, [None, area])
+        page = CameraEntropy(ctx)
+        page.rms_value = mocker.MagicMock(return_value=50)
+        assert page.capture() == hashlib.sha256(IMAGE_TO_HASH).digest()
+        ctx.input.touch.clear_regions.assert_called_once()

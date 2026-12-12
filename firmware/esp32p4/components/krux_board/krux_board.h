@@ -17,6 +17,8 @@
 #define KRUX_BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5"
 #define KRUX_SCREEN_W 320
 #define KRUX_SCREEN_H 480
+// The camera sensor, an OV5647, by the number in its own ID registers.
+#define KRUX_CAMERA_ID 0x5647
 #else
 #error "no KRUX_BOARD_* chosen"
 #endif
