@@ -32,6 +32,7 @@
 #include "krux_icons.h"
 #include "krux_image.h"
 #include "motion.h"
+#include "rain.h"
 
 // The handler task's stack. It renders the canvas into the display's
 // buffers, never a page.
@@ -1197,6 +1198,35 @@ static mp_obj_t lcd_window(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_window_obj, 0, 2, lcd_window);
 
+// ---- the screensaver, in rain.c ----
+
+static void rain_changed(int x0, int y0, int x1, int y1) {
+    changed(x0, y0, x1, y1);
+}
+
+// rain(bg, ink, head) clears the screen and starts the rain, rain() draws
+// its next frame.
+static mp_obj_t lcd_rain(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    if (n_args != 0 && n_args != 3) {
+        mp_raise_TypeError(MP_ERROR_TEXT("bg, ink and head, or none"));
+    }
+    uint16_t colors[3] = {0};
+    for (size_t i = 0; i < n_args; i++) {
+        colors[i] = pixel_of(mp_obj_get_int(args[i]));
+    }
+    lock();
+    if (n_args == 3) {
+        krux_rain_start(s_pixels, SCR_W, SCR_H, colors[0], colors[1], colors[2]);
+        changed(0, 0, SCR_W - 1, SCR_H - 1);
+    } else {
+        krux_rain_step(rain_changed);
+    }
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_rain_obj, 0, 3, lcd_rain);
+
 static const mp_rom_map_elem_t lcd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_hold), MP_ROM_PTR(&lcd_hold_obj)},
     {MP_ROM_QSTR(MP_QSTR_show), MP_ROM_PTR(&lcd_show_obj)},
@@ -1233,6 +1263,7 @@ static const mp_rom_map_elem_t lcd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_stroke), MP_ROM_PTR(&lcd_stroke_obj)},
     {MP_ROM_QSTR(MP_QSTR_fade), MP_ROM_PTR(&lcd_fade_obj)},
     {MP_ROM_QSTR(MP_QSTR_light), MP_ROM_PTR(&lcd_light_obj)},
+    {MP_ROM_QSTR(MP_QSTR_rain), MP_ROM_PTR(&lcd_rain_obj)},
     {MP_ROM_QSTR(MP_QSTR_FONT_HERO), MP_ROM_INT(0)},
     {MP_ROM_QSTR(MP_QSTR_FONT_TITLE), MP_ROM_INT(1)},
     {MP_ROM_QSTR(MP_QSTR_FONT_LABEL), MP_ROM_INT(2)},

@@ -25,6 +25,10 @@ from krux.display import SPLASH, FONT_HEIGHT, TOTAL_LINES
 from krux.kboard import kboard
 from krux.themes import theme
 
+# Shown for this long, a frame of the P4 boards' rain comes about 18 times a
+# second with the time it takes to draw
+RAIN_PERIOD = 40  # milliseconds
+
 
 class ScreenSaver:
     """Screensaver animation method"""
@@ -34,14 +38,13 @@ class ScreenSaver:
 
     def start(self):
         """Displays a screensaver until user presses a button or touch"""
+        if kboard.is_p4:
+            self._rain()
+            return
         anim_frame = 0
         initial_offset = (TOTAL_LINES - len(SPLASH)) // 2
         fg_color = theme.fg_color
         bg_color = theme.bg_color
-        if kboard.is_p4:
-            from krux import style_p4
-
-            fg_color = style_p4.ACCENT
         self.ctx.display.clear()
         button_press = None
         while button_press is None:
@@ -64,3 +67,13 @@ class ScreenSaver:
                 bg_color, fg_color = fg_color, bg_color
             # wait_duration(animation period) can be modified here
             button_press = self.ctx.input.wait_for_button(block=False)
+
+    def _rain(self):
+        """Characters raining down in the theme's colours, drawn by the P4
+        boards' own lcd module"""
+        import lcd
+        from krux import style_p4
+
+        lcd.rain(style_p4.BG, style_p4.ACCENT, style_p4.TEXT)
+        while self.ctx.input.wait_for_button(False, RAIN_PERIOD) is None:
+            lcd.rain()

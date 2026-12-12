@@ -15,6 +15,7 @@ get_filename_component(KRUX_FONTS
 target_sources(usermod_krux_lcd INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/lcd.c
     ${CMAKE_CURRENT_LIST_DIR}/motion.c
+    ${CMAKE_CURRENT_LIST_DIR}/rain.c
     ${KRUX_FONTS}/krux_mono20.c
     ${KRUX_FONTS}/krux_hero26.c
     ${KRUX_FONTS}/krux_title16.c
@@ -23,6 +24,7 @@ target_sources(usermod_krux_lcd INTERFACE
     ${KRUX_FONTS}/krux_sub12.c
     ${KRUX_FONTS}/krux_small11.c
     ${KRUX_FONTS}/krux_data13.c
+    ${KRUX_FONTS}/krux_rain.c
     ${CMAKE_CURRENT_LIST_DIR}/../../../icons/out/krux_icons.c
     ${KRUX_BOARD_SRC}/board_${KRUX_BOARD_LOWER}.c
     ${KRUX_BOARD_SRC}/board_startup.c
@@ -30,6 +32,8 @@ target_sources(usermod_krux_lcd INTERFACE
 
 target_include_directories(usermod_krux_lcd INTERFACE
     ${KRUX_BOARD_SRC}
+    ${CMAKE_CURRENT_LIST_DIR}
+    ${KRUX_FONTS}
     ${CMAKE_CURRENT_LIST_DIR}/../../../icons/out
 )
 

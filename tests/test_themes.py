@@ -220,14 +220,8 @@ def test_p4_theme_colors_only_some_parts(p4_ws35):
 def test_p4_logo_takes_the_theme(mocker, p4_ws35):
     from krux import style_p4
     from krux.display import display, SPLASH
-    from krux.pages.screensaver import ScreenSaver
 
     style_p4.use_theme("Orange")
     draw = mocker.patch.object(display, "draw_hcentered_text")
     display.draw_centered_text(SPLASH)
     assert draw.call_args.args[2] == style_p4.ACCENT
-
-    ctx = mocker.MagicMock()
-    ctx.input.wait_for_button.side_effect = [None] * 12 + [0]
-    ScreenSaver(ctx).start()
-    assert ctx.display.draw_hcentered_text.call_args_list[0].args[2] == style_p4.ACCENT
