@@ -1,6 +1,7 @@
 // uhashlib_hw for Krux on the ESP32-P4: SHA-256 and PBKDF2-HMAC-SHA256 on
-// the chip's own hash engine, through ESP-IDF's PSA crypto. On the K210
-// boards MaixPy gives Krux the same two names over that chip's engine.
+// the chip's own hash engine, the first through ESP-IDF's PSA crypto and
+// the second in pbkdf2_engine.c. On the K210 boards MaixPy gives Krux the
+// same two names over that chip's engine.
 //
 // Krux's hashlib is a separate, software implementation, and Krux's Test
 // Suite checks one against the other.
@@ -10,6 +11,7 @@
 #include "py/obj.h"
 #include "py/runtime.h"
 
+#include "pbkdf2_engine.h"
 #include "psa/crypto.h"
 
 typedef struct _sha256_obj_t {
@@ -125,25 +127,10 @@ static mp_obj_t pbkdf2_hmac_sha256(size_t n_args, const mp_obj_t *pos_args, mp_m
 
     vstr_t vstr;
     vstr_init_len(&vstr, dklen);
-    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
-    psa_status_t status = psa_key_derivation_setup(&op, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256));
-    if (status == PSA_SUCCESS) {
-        status = psa_key_derivation_input_integer(&op, PSA_KEY_DERIVATION_INPUT_COST, (uint64_t)iterations);
-    }
-    if (status == PSA_SUCCESS) {
-        status = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT, salt.buf, salt.len);
-    }
-    if (status == PSA_SUCCESS) {
-        status = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_PASSWORD, password.buf, password.len);
-    }
-    if (status == PSA_SUCCESS) {
-        status = psa_key_derivation_output_bytes(&op, (uint8_t *)vstr.buf, dklen);
-    }
-    psa_key_derivation_abort(&op);
-    if (status != PSA_SUCCESS) {
-        memset(vstr.buf, 0, dklen);
+    if (!pbkdf2_sha256_engine(password.buf, password.len, salt.buf, salt.len, iterations,
+            (uint8_t *)vstr.buf, dklen)) {
         vstr_clear(&vstr);
-        check(status);
+        mp_raise_msg(&mp_type_OSError, MP_ERROR_TEXT("hash engine gave a wrong answer"));
     }
     return mp_obj_new_bytes_from_vstr(&vstr);
 }
