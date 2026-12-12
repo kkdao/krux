@@ -982,7 +982,7 @@ def test_p4_has_no_printer(mocker, p4_ws35):
 
     hardware = Settings().hardware
     names = [type(space).__name__ for space in hardware.namespace_list()]
-    assert names == ["ButtonsSettings", "DisplaySettings", "TouchSettings"]
+    assert names == ["DisplaySettings", "TouchSettings"]
     store.set("settings.printer", "driver", THERMAL_ADAFRUIT_TXT)
     assert hardware.printer.driver == "none"
     assert not Page(mocker.MagicMock(), None).has_printer()
@@ -1026,6 +1026,20 @@ def test_p4_screensaver_time_goes_in_steps(mocker, p4_ws35, now, shown, picked, 
     ]
     assert index == shown
     assert look.screensaver_time == then
+
+
+def test_p4_has_no_debounce_setting(mocker, p4_ws35):
+    """They have no buttons. Touches still wait the usual pause, also with a
+    settings file that holds another one"""
+    from krux.input import Input
+    from krux.krux_settings import Settings
+    from krux.settings import store
+
+    spaces = Settings().hardware.namespace_list()
+    assert "settings.buttons" not in [space.namespace for space in spaces]
+    store.set("settings.buttons", "debounce", 500)
+    assert Settings().hardware.buttons.debounce == 500
+    assert Input().debounce_value == 80
 
 
 @pytest.mark.parametrize(

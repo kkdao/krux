@@ -57,7 +57,9 @@ class Input:
 
     def __init__(self):
         self.entropy = 0  # used only to pick a random final word
-        self.debounce_value = Settings().hardware.buttons.debounce
+        buttons = Settings().hardware.buttons
+        # touches wait the same pause, with no setting for it on P4 boards
+        self.debounce_value = buttons.default_deb if kboard.is_p4 else buttons.debounce
         self.debounce_time = 0
         self.flushed_flag = False
 

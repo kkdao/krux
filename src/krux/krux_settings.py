@@ -394,7 +394,9 @@ class HardwareSettings(SettingsNamespace):
         """Returns the list of child SettingsNamespace objects"""
         namespaces = super().namespace_list()
         if kboard.is_p4:
+            # no printer works with these, and they have no buttons
             namespaces.remove(self.printer)
+            namespaces.remove(self.buttons)
         return namespaces
 
     def label(self, attr):
