@@ -23,6 +23,7 @@
 import gc
 from krux.pages import Page, Menu, MENU_EXIT, MENU_CONTINUE, MENU_RESTART
 from krux.sd_card import SDHandler
+from krux.kboard import kboard
 from krux.krux_settings import t
 from krux.format import generate_thousands_separator, render_decimal_separator
 from krux.display import BOTTOM_PROMPT_LINE
@@ -66,6 +67,9 @@ class FileManager(Page):
                         f
                         for f in os.listdir(path)
                         if f not in (".", "..") and "/" not in f and "\\" not in f
+                        # a Mac writes a hidden "._" file beside each one it
+                        # copies, with the same ending
+                        and not (kboard.is_p4 and f.startswith("."))
                     ),
                     key=str.lower,
                 )
