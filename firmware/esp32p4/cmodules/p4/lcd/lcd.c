@@ -51,7 +51,7 @@
 // 26 pixels high, so a row is drawn one pixel up and cut to the cell.
 extern const lv_font_t krux_mono20;
 // The new look's fonts: Inter in five sizes, and JetBrains Mono for data.
-extern const lv_font_t krux_hero26, krux_title16, krux_label14, krux_sub12, krux_small11, krux_data13;
+extern const lv_font_t krux_hero26, krux_title16, krux_label14, krux_sub12, krux_small11, krux_data13, krux_big20;
 #define FONT_Y_SHIFT (-1)
 
 #define SCR_W KRUX_SCREEN_W
@@ -766,6 +766,7 @@ static const look_font_t look_fonts[] = {
     {&krux_sub12, 9},
     {&krux_small11, 8},
     {&krux_data13, 10},
+    {&krux_big20, 15},
 };
 
 static const look_font_t *look_font(mp_obj_t in) {
@@ -951,6 +952,7 @@ static const mp_rom_map_elem_t lcd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_FONT_SUB), MP_ROM_INT(3)},
     {MP_ROM_QSTR(MP_QSTR_FONT_SMALL), MP_ROM_INT(4)},
     {MP_ROM_QSTR(MP_QSTR_FONT_DATA), MP_ROM_INT(5)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_BIG), MP_ROM_INT(6)},
     // MaixPy's colour names, in its byte order
     {MP_ROM_QSTR(MP_QSTR_BLACK), MP_ROM_INT(0x0000)},
     {MP_ROM_QSTR(MP_QSTR_NAVY), MP_ROM_INT(0x0F00)},

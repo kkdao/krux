@@ -31,9 +31,10 @@ Sizes are for a screen 320 pixels wide.
 """
 
 # pylint: disable=E1101
+import time
 import lcd
 from krux.kboard import kboard
-from krux.krux_settings import t, locale_control
+from krux.krux_settings import Settings, t, locale_control
 
 
 def grey(level):
@@ -64,6 +65,9 @@ RED_TEXT = rgb(0xE9706F)
 RED_LINE = rgb(0x6A3030)
 PILL_BG = rgb(0x3A2A10)
 PILL_TEXT = rgb(0xF5B942)
+# Krux's own highlight colour (LIGHTBLUE in themes.py). Yellow is kept for
+# what asks for care, such as a test network.
+HIGHLIGHT = 0xBD0E
 BATTERY = grey(25)
 CHARGE = rgb(0x34D399)
 
@@ -81,6 +85,7 @@ ROW = 48
 ROW_TALL = 56
 ROW_SUB = 62
 ROW_BIG = 60
+ROW_MAX = 88
 TILE_MIN = 56
 BIG_ICON = 22
 RADIUS = 9
@@ -254,7 +259,9 @@ def wrap(text, font, width):
     return lines
 
 
-def draw_centered_lines(ctx, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark=""):
+def draw_centered_lines(
+    ctx, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark="", step=LINE_HEIGHT
+):
     """Lines of text, each in the middle of the screen, the first one's
     row starting at y. A line that holds mark is drawn in the highlight
     colour up to the end of mark."""
@@ -263,10 +270,10 @@ def draw_centered_lines(ctx, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark="")
         if not line:
             continue
         x = max((width - lcd.text_width(line, font)) // 2, 0)
-        middle = y + i * LINE_HEIGHT + LINE_HEIGHT // 2
+        middle = y + i * step + step // 2
         lcd.text(x, middle, line, color, font)
         if mark and mark in line:
-            lcd.text(x, middle, line[: line.find(mark) + len(mark)], PILL_TEXT, font)
+            lcd.text(x, middle, line[: line.find(mark) + len(mark)], HIGHLIGHT, font)
 
 
 def is_plain(text):
@@ -287,7 +294,7 @@ def draw_wallet_box(ctx, info, fingerprint):
     y = top + 7 + 11
     size = lcd.text_width(fingerprint, lcd.FONT_DATA) + 19
     lcd.icon((width - size) // 2, y - 6, "fingerprint-pattern", DIM, 13)
-    lcd.text((width - size) // 2 + 19, y, fingerprint, PILL_TEXT, lcd.FONT_DATA)
+    lcd.text((width - size) // 2 + 19, y, fingerprint, HIGHLIGHT, lcd.FONT_DATA)
     for line in lines:
         y += 23
         font = lcd.FONT_LABEL
@@ -328,6 +335,38 @@ def pair_buttons(ctx, left, right):
     return y
 
 
+# What camera_touch answers
+TOUCH_LEFT = 0
+TOUCH_RIGHT = 1
+TOUCH_ABOVE = 2
+
+
+def camera_buttons(ctx, left, right, picture=False):
+    """The two buttons below a live picture, with their touch areas. With
+    picture set, the screen above them answers to a touch too."""
+    top = pair_buttons(ctx, left, right) - GAP
+    width, height = ctx.display.width(), ctx.display.height()
+    areas = [(0, top, width // 2, height), (width // 2, top, width, height)]
+    if picture:
+        areas.append((0, 0, width, top))
+    ctx.input.touch.set_rects(areas)
+
+
+def capture_label():
+    """What the button that takes the picture says. New text, in English
+    until it is translated."""
+    label = "Capture"
+    return t(label)
+
+
+def camera_touch(ctx):
+    """Which of the areas camera_buttons set was touched since the last
+    call, None for none of them"""
+    if not ctx.input.touch_event():
+        return None
+    return ctx.input.touch.current_index()
+
+
 def prompt(ctx, text, offset_y=0, highlight_prefix=""):
     """Asks Yes or No: the question where Krux puts it, the two answers as
     buttons at the bottom. Returns True for Yes."""
@@ -350,6 +389,145 @@ def prompt(ctx, text, offset_y=0, highlight_prefix=""):
             return answer
 
 
+# The languages by their own names. Japanese, Korean and Chinese are left
+# out of the choice until the fonts on these boards have their letters.
+LANGUAGES = {
+    "en-US": "English",
+    "de-DE": "Deutsch",
+    "es-MX": "Español",
+    "fr-FR": "Français",
+    "nl-NL": "Nederlands",
+    "pt-BR": "Português",
+    "ru-RU": "Русский",
+    "tr-TR": "Türkçe",
+    "vi-VN": "Tiếng Việt",
+}
+
+
+def value_name(setting, value):
+    """What a setting's value is called on the screen"""
+    if setting.attr == "locale":
+        return LANGUAGES.get(value, value)
+    if value is True:
+        return t("Yes")
+    if value is False:
+        return t("No")
+    return str(value)
+
+
+def choices(setting):
+    """The values of a setting that can be picked on these boards"""
+    values = list(setting.categories)
+    if setting.attr == "locale":
+        values = [value for value in values if value in LANGUAGES]
+    return values
+
+
+WHEEL_SLOTS = 5
+WHEEL_STEP = 36
+
+
+def _draw_wheel(ctx, names, index, top, height):
+    """The names around the picked one, which sits in the middle"""
+    width = ctx.display.width()
+    slot = height // WHEEL_SLOTS
+    lcd.fill_rectangle(0, top, width, height, BG)
+    for place in range(WHEEL_SLOTS):
+        i = index + place - WHEEL_SLOTS // 2
+        y = top + place * slot
+        picked = i == index
+        if picked:
+            lcd.box(MARGIN, y, width - 2 * MARGIN, slot, RADIUS, CARD, LINE)
+            lcd.icon(
+                width - MARGIN - 14 - ICON, y + (slot - ICON) // 2, "check", HIGHLIGHT
+            )
+        if not 0 <= i < len(names):
+            continue
+        font = lcd.FONT_BIG if picked else lcd.FONT_TITLE
+        near = abs(i - index) < 2
+        ink = TEXT if picked else (DIM if near else OFF)
+        name = fit(names[i], font, width - 2 * MARGIN - 80)
+        x = (width - lcd.text_width(name, font)) // 2
+        lcd.text(x, y + slot // 2, name, ink, font)
+
+
+def pick(ctx, title, names, index):
+    """A wheel of names to swipe through. It moves with the finger, a tap
+    on a name brings it to the middle. Returns the index picked, or None
+    when left with the back arrow."""
+    width, screen = ctx.display.width(), ctx.display.height()
+    head = TOP_BAR + 6
+    ctx.display.clear()
+    lcd.box(MARGIN - 4, head, HEAD, HEAD, RADIUS, CARD, LINE)
+    inset = (HEAD - ICON) // 2
+    lcd.icon(MARGIN - 4 + inset, head + inset, "chevron-left", TEXT)
+    title = fit(title, lcd.FONT_TITLE, width - 2 * MARGIN - HEAD - 10)
+    lcd.text(MARGIN + HEAD + 6, head + HEAD // 2, title, TEXT, lcd.FONT_TITLE)
+    go_y = screen - MARGIN - BUTTON
+    lcd.box(MARGIN, go_y, width - 2 * MARGIN, BUTTON, RADIUS, MAIN_BG)
+    go_text = t("Go")
+    x = (width - lcd.text_width(go_text, lcd.FONT_TITLE)) // 2
+    lcd.text(x, go_y + BUTTON // 2, go_text, MAIN_TEXT, lcd.FONT_TITLE)
+
+    top = head + HEAD + GAP
+    height = go_y - GAP - top
+    slot = height // WHEEL_SLOTS
+    touch = ctx.input.touch
+    touch.clear_regions()
+    flipped = Settings().is_flipped_orientation()
+
+    def finger():
+        point = touch.touch_driver.current_point()
+        if isinstance(point, tuple):
+            if flipped:
+                return (width - point[0], screen - point[1])
+            return point
+        return None
+
+    # the finger that opened this page may still be down
+    while finger():
+        ctx.input.wdt_feed_inc_entropy()
+        time.sleep_ms(10)
+    _draw_wheel(ctx, names, index, top, height)
+    start, last = None, (0, 0)
+    base = index
+    dragged = False
+    result = None
+    while True:
+        ctx.input.wdt_feed_inc_entropy()
+        point = finger()
+        if point:
+            last = point
+            if start is None:
+                start, base, dragged = point, index, False
+            moved = start[1] - point[1]
+            if abs(moved) >= WHEEL_STEP // 2:
+                dragged = True
+            if dragged and start[1] < go_y:
+                new = base + int(moved / WHEEL_STEP)
+                new = min(max(new, 0), len(names) - 1)
+                if new != index:
+                    index = new
+                    _draw_wheel(ctx, names, index, top, height)
+        elif start is not None:
+            if not dragged:
+                if last[1] >= go_y - GAP:
+                    result = index
+                    break
+                if last[1] < top:
+                    if last[0] < MARGIN + HEAD + 12:
+                        break
+                else:
+                    new = index + (last[1] - top) // slot - WHEEL_SLOTS // 2
+                    if 0 <= new < len(names) and new != index:
+                        index = new
+                        _draw_wheel(ctx, names, index, top, height)
+            start = None
+        time.sleep_ms(10)
+    ctx.input.reset_ios_state()
+    return result
+
+
 def draw_keypad_head(ctx, title, field):
     """Above a keypad: what is being asked for, and what was typed so far
     in a box"""
@@ -365,7 +543,7 @@ def draw_keypad_head(ctx, title, field):
             shown = shown[1:]
         shown = "…" + shown
     end = MARGIN + 12 + lcd.text(MARGIN + 12, 52, shown, TEXT, lcd.FONT_TITLE)
-    lcd.fill_rectangle(end + 3, 43, 2, 18, PILL_TEXT)
+    lcd.fill_rectangle(end + 3, 43, 2, 18, HIGHLIGHT)
 
 
 def draw_key(x, y, width, height, label, kind=KEY, usable=True):
@@ -383,7 +561,7 @@ def draw_key(x, y, width, height, label, kind=KEY, usable=True):
     elif kind == KEY_ESC:
         fill, line, ink, font = None, RED_LINE, RED_TEXT, lcd.FONT_LABEL
     elif kind == KEY_MORE:
-        fill, line, ink, font = None, LINE, PILL_TEXT, lcd.FONT_LABEL
+        fill, line, ink, font = None, LINE, HIGHLIGHT, lcd.FONT_LABEL
     lcd.box(x + 2, y + 2, width - 4, height - 4, 7, fill, line)
     if kind == KEY_DEL:
         lcd.icon(x + (width - ICON) // 2, middle - ICON // 2, "delete", ink)
@@ -401,7 +579,7 @@ def draw_words(ctx, title, fingerprint, words):
     if fingerprint:
         fingerprint = fingerprint[-8:]
         x = width - MARGIN - lcd.text_width(fingerprint, lcd.FONT_DATA)
-        lcd.text(x, 22, fingerprint, PILL_TEXT, lcd.FONT_DATA)
+        lcd.text(x, 22, fingerprint, HIGHLIGHT, lcd.FONT_DATA)
         lcd.icon(x - 17, 22 - 6, "fingerprint-pattern", DIM, 13)
     top = 40
     bottom = ctx.display.height() - MARGIN - BUTTON - GAP - LINE_HEIGHT - GAP
@@ -448,6 +626,8 @@ class MenuLook:
         self.rows_per_page = 1
         # rows too many to keep their text big go side by side, as tiles
         self.tiles = False
+        # what a setting is set to now, by label, drawn under the label
+        self.values = {}
         self.page_size = self._page_size()
 
     def _has_head(self):
@@ -474,8 +654,17 @@ class MenuLook:
             return BUTTON
         return BIG_BUTTON
 
+    def set_values(self, values):
+        """Shows under each label what that setting is set to. Values are
+        functions, asked again each time the menu is drawn."""
+        self.values = values
+        self.tiles = False
+        self.page_size = self._page_size()
+
     def _sub(self, label):
         """The second line of a row, or None"""
+        if label in self.values:
+            return self.values[label]()
         for title, lines in SUBS.items():
             if self.title == t(title):
                 line = lines.get(english(label))
@@ -640,6 +829,8 @@ class MenuLook:
         big = room_y // count >= ROW_BIG
         font = lcd.FONT_TITLE if big else lcd.FONT_LABEL
         size = BIG_ICON if big else ICON
+        # A menu of two or three entries keeps them at a normal size
+        room_y = min(room_y, count * ROW_MAX)
         edges = [top + i * room_y // count for i in range(len(rows) + 1)]
         lcd.box(MARGIN, top, width, edges[-1] - top, RADIUS, CARD, LINE)
         icons = [ICONS.get(english(item[0])) for item in rows]

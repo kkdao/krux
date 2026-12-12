@@ -51,6 +51,7 @@ prop() {
 mono 20 12
 prop Inter-SemiBold 26 krux_hero26
 prop Inter-SemiBold 16 krux_title16
+prop Inter-SemiBold 20 krux_big20
 prop Inter-Medium 14 krux_label14
 prop Inter-Regular 12 krux_sub12
 prop Inter-Medium 11 krux_small11

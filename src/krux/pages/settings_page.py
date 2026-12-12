@@ -290,12 +290,35 @@ class SettingsPage(Page):
                 items.append((t("Tamper Check Code"), self.enter_modify_tc_code))
 
             submenu = Menu(self.ctx, items, back_status=back_status)
+            if submenu.look and settings_namespace.namespace != Settings.namespace:
+                self._show_values(submenu, settings_namespace)
             index, status = submenu.run_loop()
             if index == submenu.back_index:
                 return MENU_CONTINUE
             return status
 
         return handler
+
+    def _show_values(self, submenu, settings_namespace):
+        """P4 boards show under each entry what it is set to now"""
+        from krux.style_p4 import value_name
+        from krux.pages import ListView
+
+        def reader(namespace, setting):
+            return lambda: value_name(setting, setting.__get__(namespace))
+
+        values = {}
+        for setting in settings_namespace.setting_list():
+            values[settings_namespace.label(setting.attr)] = reader(
+                settings_namespace, setting
+            )
+        for namespace in settings_namespace.namespace_list():
+            settings = namespace.setting_list()
+            if len(settings) == 1 and not namespace.namespace_list():
+                label = settings_namespace.label(namespace.namespace.split(".")[-1])
+                values[label] = reader(namespace, settings[0])
+        submenu.look.set_values(values)
+        submenu.menu_view = ListView(submenu.look.items, submenu.look.page_size)
 
     def setting(self, settings_namespace, setting):
         """Handler for viewing and editing a particular setting"""
@@ -345,6 +368,25 @@ class SettingsPage(Page):
         categories = setting.categories
 
         starting_category = setting.__get__(settings_namespace)
+        if kboard.is_p4:
+            from krux.style_p4 import pick, choices, value_name
+
+            values = choices(setting)
+            index = (
+                values.index(starting_category) if starting_category in values else 0
+            )
+            index = pick(
+                self.ctx,
+                settings_namespace.label(setting.attr),
+                [value_name(setting, value) for value in values],
+                index,
+            )
+            if index is not None and values[index] != starting_category:
+                setting.__set__(settings_namespace, values[index])
+                self._category_change_special_cases(setting, values[index])
+            return self._category_change_exit_check(
+                settings_namespace, setting, starting_category
+            )
         while True:
             current_category = setting.__get__(settings_namespace)
             color = CATEGORY_SETTING_COLOR_DICT.get(current_category, theme.fg_color)

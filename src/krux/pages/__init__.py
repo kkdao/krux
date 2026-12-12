@@ -324,12 +324,18 @@ class Page:
             tit_len = 1
         elif kboard.is_p4 and style_p4.is_plain(title):
             lines = style_p4.wrap(
-                title, lcd.FONT_TITLE, display_width - 2 * style_p4.MARGIN
+                title, lcd.FONT_BIG, display_width - 2 * style_p4.MARGIN
             )
+            step = 30 if len(lines) < 4 else FONT_HEIGHT
             style_p4.draw_centered_lines(
-                self.ctx, lines, qr_offset_val, mark=highlight_prefix
+                self.ctx,
+                lines,
+                qr_offset_val,
+                font=lcd.FONT_BIG if step == 30 else lcd.FONT_TITLE,
+                mark=highlight_prefix,
+                step=step,
             )
-            tit_len = len(lines)
+            tit_len = (len(lines) * step + FONT_HEIGHT - 1) // FONT_HEIGHT
         else:
             # Draws permanent title
             tit_len = self.ctx.display.draw_hcentered_text(
@@ -346,11 +352,11 @@ class Page:
             if kboard.is_p4:
                 hint = style_p4.wrap(
                     t("Swipe up or down to toggle brightness"),
-                    lcd.FONT_SUB,
+                    lcd.FONT_LABEL,
                     display_width - 2 * style_p4.MARGIN,
                 )
                 style_p4.draw_centered_lines(
-                    self.ctx, hint, cursor_y, style_p4.DIM, lcd.FONT_SUB
+                    self.ctx, hint, cursor_y, style_p4.DIM, lcd.FONT_LABEL
                 )
             else:
                 self.ctx.display.draw_hcentered_text(

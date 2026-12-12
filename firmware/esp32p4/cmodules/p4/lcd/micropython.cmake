@@ -17,6 +17,7 @@ target_sources(usermod_krux_lcd INTERFACE
     ${KRUX_FONTS}/krux_mono20.c
     ${KRUX_FONTS}/krux_hero26.c
     ${KRUX_FONTS}/krux_title16.c
+    ${KRUX_FONTS}/krux_big20.c
     ${KRUX_FONTS}/krux_label14.c
     ${KRUX_FONTS}/krux_sub12.c
     ${KRUX_FONTS}/krux_small11.c
