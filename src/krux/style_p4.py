@@ -51,133 +51,78 @@ def rgb(color):
     return ((value & 0xFF) << 8) | (value >> 8)
 
 
-# The look's colours for each of Krux's themes, in the order use_theme takes
-# them. Yellow is kept for what asks for care, such as a test network.
-PALETTES = {
-    ThemeSettings.DARK_THEME_NAME: (
-        grey(3),  # BG
-        grey(4),  # CARD
-        grey(6),  # LINE
-        grey(30),  # TEXT
-        grey(17),  # DIM
-        grey(20),  # LEAD
-        grey(13),  # CHEVRON
-        grey(9),  # OFF
-        grey(30),  # MAIN_BG
-        grey(2),  # MAIN_TEXT
-        rgb(0xE9706F),  # RED_TEXT
-        rgb(0x6A3030),  # RED_LINE
-        rgb(0x3A2A10),  # PILL_BG
-        rgb(0xF5B942),  # PILL_TEXT
-        0xBD0E,  # HIGHLIGHT, LIGHTBLUE in themes.py
-        grey(25),  # BATTERY
-        rgb(0x34D399),  # CHARGE
-    ),
-    # The background is plain white, which pages with QR codes look for
-    ThemeSettings.LIGHT_THEME_NAME: (
-        0xFFFF,
-        rgb(0xEFEFEF),
-        rgb(0xC6C6C6),
-        grey(3),
-        grey(12),
-        grey(11),
-        grey(16),
-        grey(19),
-        grey(4),
-        grey(31),
-        rgb(0xB3261E),
-        rgb(0xE0A09C),
-        rgb(0xFBE3B0),
-        rgb(0x7A4A00),
-        rgb(0x1A56C4),
-        grey(8),
-        rgb(0x12875A),
-    ),
+# The look's colours in the order use_theme takes them: the dark ones, and
+# the ones of the light theme. Yellow is kept for what asks for care, such
+# as a test network.
+DARK = (
+    grey(3),  # BG
+    grey(4),  # CARD
+    grey(6),  # LINE
+    grey(30),  # TEXT
+    grey(17),  # DIM
+    grey(20),  # LEAD
+    grey(13),  # CHEVRON
+    grey(9),  # OFF
+    grey(2),  # MAIN_TEXT
+    rgb(0xE9706F),  # RED_TEXT
+    rgb(0x6A3030),  # RED_LINE
+    rgb(0x3A2A10),  # PILL_BG
+    rgb(0xF5B942),  # PILL_TEXT
+    0xBD0E,  # HIGHLIGHT, LIGHTBLUE in themes.py
+    grey(25),  # BATTERY
+    rgb(0x34D399),  # CHARGE
+)
+LIGHT = (
+    0xFFFF,  # plain white, which pages with QR codes look for
+    rgb(0xEFEFEF),
+    rgb(0xC6C6C6),
+    grey(3),
+    grey(12),
+    grey(11),
+    grey(16),
+    grey(19),
+    grey(31),
+    rgb(0xB3261E),
+    rgb(0xE0A09C),
+    rgb(0xFBE3B0),
+    rgb(0x7A4A00),
+    rgb(0x1A56C4),
+    grey(8),
+    rgb(0x12875A),
+)
+# What a theme colours, over one of the two above: the text of buttons and
+# rows with the filled button, the border of boxes, the derivation path,
+# and the numbers before the words
+ACCENTS = {
+    ThemeSettings.DARK_THEME_NAME: (grey(30), grey(6), grey(30), grey(17)),
+    ThemeSettings.LIGHT_THEME_NAME: (grey(4), rgb(0xC6C6C6), grey(3), grey(12)),
     ThemeSettings.ORANGE_THEME_NAME: (
-        grey(2),
-        rgb(0x2A1D0C),
-        rgb(0xB87614),
-        rgb(0xFFA500),
-        rgb(0xB97E24),
-        rgb(0xD08C20),
-        rgb(0x94651F),
-        rgb(0x6B4A1A),
-        rgb(0xFFA500),
-        grey(2),
-        rgb(0xFF6B66),
-        rgb(0x7A3030),
-        rgb(0x4A4406),
-        rgb(0xFFF04A),
-        rgb(0xFFF1DC),
-        rgb(0xD08C20),
-        rgb(0x34D399),
+        rgb(0xF7931A),
+        rgb(0x9A5E16),
+        rgb(0xF7931A),
+        rgb(0xF7931A),
     ),
     ThemeSettings.GREEN_THEME_NAME: (
-        grey(1),
-        rgb(0x08200E),
-        rgb(0x00A82C),
-        rgb(0x00FF00),
-        rgb(0x22A83A),
-        rgb(0x22C040),
-        rgb(0x1C8030),
-        rgb(0x185C26),
-        rgb(0x00FF00),
-        grey(1),
-        rgb(0xFF6B66),
-        rgb(0x7A3030),
-        rgb(0x3A2A10),
-        rgb(0xF5B942),
-        rgb(0x00FFFF),
-        rgb(0x22C040),
-        rgb(0x00FF00),
+        rgb(0x3DCB72),
+        rgb(0x2A7F4A),
+        rgb(0x3DCB72),
+        rgb(0x3DCB72),
     ),
     ThemeSettings.PINK_THEME_NAME: (
-        grey(2),
-        rgb(0x281428),
-        rgb(0xB464B4),
-        rgb(0xFF9CFF),
-        rgb(0xB468B0),
-        rgb(0xD070CC),
-        rgb(0x8E4E8A),
-        rgb(0x68386A),
-        rgb(0xFF9CFF),
-        grey(2),
-        rgb(0xFF6B66),
-        rgb(0x7A3030),
-        rgb(0x3A2A10),
-        rgb(0xF5B942),
-        rgb(0xFF50FF),
-        rgb(0xD070CC),
-        rgb(0x34D399),
+        rgb(0xEE8FDD),
+        rgb(0x92588A),
+        rgb(0xEE8FDD),
+        rgb(0xEE8FDD),
     ),
 }
-
-(
-    BG,
-    CARD,
-    LINE,
-    TEXT,
-    DIM,
-    LEAD,
-    CHEVRON,
-    OFF,
-    MAIN_BG,
-    MAIN_TEXT,
-    RED_TEXT,
-    RED_LINE,
-    PILL_BG,
-    PILL_TEXT,
-    HIGHLIGHT,
-    BATTERY,
-    CHARGE,
-) = PALETTES[ThemeSettings.DARK_THEME_NAME]
 
 
 def use_theme(name):
     """Takes the colours of one of Krux's themes"""
-    # pylint: disable=W0603
-    global BG, CARD, LINE, TEXT, DIM, LEAD, CHEVRON, OFF, MAIN_BG, MAIN_TEXT
-    global RED_TEXT, RED_LINE, PILL_BG, PILL_TEXT, HIGHLIGHT, BATTERY, CHARGE
+    # pylint: disable=W0601
+    global BG, CARD, LINE, TEXT, DIM, LEAD, CHEVRON, OFF, MAIN_TEXT, RED_TEXT
+    global RED_LINE, PILL_BG, PILL_TEXT, HIGHLIGHT, BATTERY, CHARGE, ACCENT, EDGE
+    global PATH, NUMBER
     (
         BG,
         CARD,
@@ -187,7 +132,6 @@ def use_theme(name):
         LEAD,
         CHEVRON,
         OFF,
-        MAIN_BG,
         MAIN_TEXT,
         RED_TEXT,
         RED_LINE,
@@ -196,7 +140,13 @@ def use_theme(name):
         HIGHLIGHT,
         BATTERY,
         CHARGE,
-    ) = PALETTES[name]
+    ) = (
+        LIGHT if name == ThemeSettings.LIGHT_THEME_NAME else DARK
+    )
+    ACCENT, EDGE, PATH, NUMBER = ACCENTS[name]
+
+
+use_theme(ThemeSettings.DARK_THEME_NAME)
 
 
 MARGIN = 16
@@ -459,7 +409,7 @@ def draw_wallet_box(ctx, info, fingerprint):
     lines = [line for line in info.split("\n") if line]
     top = 10
     height = (len(lines) + 1) * 23 + 14
-    lcd.box(MARGIN, top, ctx.display.width() - 2 * MARGIN, height, RADIUS, CARD, LINE)
+    lcd.box(MARGIN, top, ctx.display.width() - 2 * MARGIN, height, RADIUS, CARD, EDGE)
     width = ctx.display.width()
     y = top + 7 + 11
     size = lcd.text_width(fingerprint, lcd.FONT_DATA) + FINGERPRINT_LEAD
@@ -467,13 +417,13 @@ def draw_wallet_box(ctx, info, fingerprint):
     for line in lines:
         y += 23
         font = lcd.FONT_LABEL
+        # a test network stands out, as in the top bar
+        ink = PILL_TEXT if line in ("Testnet", "Regtest", "Signet") else TEXT
         if "m/" in line:
             # the arrow Krux puts before a path is not in this font
             line = line[line.find("m/") :]
-            font = lcd.FONT_DATA
+            font, ink = lcd.FONT_DATA, PATH
         line = fit(line, font, width - 4 * MARGIN)
-        # a test network stands out, as in the top bar
-        ink = PILL_TEXT if line in ("Testnet", "Regtest", "Signet") else TEXT
         lcd.text((width - lcd.text_width(line, font)) // 2, y, line, ink, font)
     return top + height
 
@@ -484,17 +434,17 @@ def pair_buttons(ctx, left, right):
     width = ctx.display.width()
     y = ctx.display.height() - MARGIN - BUTTON
     half = (width - 2 * MARGIN - GAP) // 2
-    lcd.box(MARGIN, y, half, BUTTON, RADIUS, CARD, LINE)
+    lcd.box(MARGIN, y, half, BUTTON, RADIUS, CARD, EDGE)
     left = fit(left, lcd.FONT_LABEL, half - 16)
     lcd.text(
         MARGIN + (half - lcd.text_width(left, lcd.FONT_LABEL)) // 2,
         y + BUTTON // 2,
         left,
-        TEXT,
+        ACCENT,
         lcd.FONT_LABEL,
     )
     x = width - MARGIN - half
-    lcd.box(x, y, half, BUTTON, RADIUS, MAIN_BG)
+    lcd.box(x, y, half, BUTTON, RADIUS, ACCENT)
     right = fit(right, lcd.FONT_LABEL, half - 16)
     lcd.text(
         x + (half - lcd.text_width(right, lcd.FONT_LABEL)) // 2,
@@ -610,7 +560,7 @@ def _draw_wheel(ctx, names, index, top, height):
         y = top + place * slot
         picked = i == index
         if picked:
-            lcd.box(MARGIN, y, width - 2 * MARGIN, slot, RADIUS, CARD, LINE)
+            lcd.box(MARGIN, y, width - 2 * MARGIN, slot, RADIUS, CARD, EDGE)
             lcd.icon(
                 width - MARGIN - 14 - ICON, y + (slot - ICON) // 2, "check", HIGHLIGHT
             )
@@ -618,7 +568,7 @@ def _draw_wheel(ctx, names, index, top, height):
             continue
         font = lcd.FONT_BIG if picked else lcd.FONT_TITLE
         near = abs(i - index) < 2
-        ink = TEXT if picked else (DIM if near else OFF)
+        ink = ACCENT if picked else (DIM if near else OFF)
         name = fit(names[i], font, width - 2 * MARGIN - 80)
         x = (width - lcd.text_width(name, font)) // 2
         lcd.text(x, y + slot // 2, name, ink, font)
@@ -631,13 +581,13 @@ def pick(ctx, title, names, index):
     width, screen = ctx.display.width(), ctx.display.height()
     head = TOP_BAR + 6
     ctx.display.clear()
-    lcd.box(MARGIN - 4, head, HEAD, HEAD, RADIUS, CARD, LINE)
+    lcd.box(MARGIN - 4, head, HEAD, HEAD, RADIUS, CARD, EDGE)
     inset = (HEAD - ICON) // 2
     lcd.icon(MARGIN - 4 + inset, head + inset, "chevron-left", TEXT)
     title = fit(title, lcd.FONT_TITLE, width - 2 * MARGIN - HEAD - 10)
     lcd.text(MARGIN + HEAD + 6, head + HEAD // 2, title, TEXT, lcd.FONT_TITLE)
     go_y = screen - MARGIN - BUTTON
-    lcd.box(MARGIN, go_y, width - 2 * MARGIN, BUTTON, RADIUS, MAIN_BG)
+    lcd.box(MARGIN, go_y, width - 2 * MARGIN, BUTTON, RADIUS, ACCENT)
     go_text = t("Go")
     x = (width - lcd.text_width(go_text, lcd.FONT_TITLE)) // 2
     lcd.text(x, go_y + BUTTON // 2, go_text, MAIN_TEXT, lcd.FONT_TITLE)
@@ -707,7 +657,7 @@ def draw_keypad_head(ctx, title, field):
     width = ctx.display.width()
     room = width - 2 * MARGIN
     lcd.text(MARGIN, 16, fit(title, lcd.FONT_LABEL, room), DIM, lcd.FONT_LABEL)
-    lcd.box(MARGIN, 30, room, 44, RADIUS, CARD, LINE)
+    lcd.box(MARGIN, 30, room, 44, RADIUS, CARD, EDGE)
     shown = field
     room -= 28
     if lcd.text_width(shown, lcd.FONT_TITLE) > room:
@@ -730,7 +680,7 @@ def draw_key(x, y, width, height, label, kind=KEY, usable=True):
         return
     fill, line, ink, font = CARD, LINE, TEXT, lcd.FONT_TITLE
     if kind == KEY_GO:
-        fill, line, ink, font = MAIN_BG, None, MAIN_TEXT, lcd.FONT_LABEL
+        fill, line, ink, font = ACCENT, None, MAIN_TEXT, lcd.FONT_LABEL
     elif kind == KEY_ESC:
         fill, line, ink, font = None, RED_LINE, RED_TEXT, lcd.FONT_LABEL
     elif kind == KEY_MORE:
@@ -755,7 +705,7 @@ def draw_words(ctx, title, fingerprint, words):
         draw_fingerprint(x - FINGERPRINT_LEAD, 22, fingerprint)
     top = 40
     bottom = ctx.display.height() - MARGIN - BUTTON - GAP - LINE_HEIGHT - GAP
-    lcd.box(MARGIN, top, width - 2 * MARGIN, bottom - top, RADIUS, CARD, LINE)
+    lcd.box(MARGIN, top, width - 2 * MARGIN, bottom - top, RADIUS, CARD, EDGE)
     rows = (len(words) + 1) // 2
     if not rows:
         return
@@ -771,7 +721,7 @@ def draw_words(ctx, title, fingerprint, words):
             x + 18 - lcd.text_width(number, lcd.FONT_DATA),
             middle,
             number,
-            DIM,
+            NUMBER,
             lcd.FONT_DATA,
         )
         lcd.text(x + 26, middle, fit(word, font, column - 26 - 16), TEXT, font)
@@ -887,13 +837,13 @@ class MenuLook:
         label, action = item
         width = self.menu.ctx.display.width() - 2 * MARGIN
         if role == MAIN_ITEM:
-            fill, line, ink = MAIN_BG, None, MAIN_TEXT
+            fill, line, ink = ACCENT, None, MAIN_TEXT
         elif role == RED_ITEM:
             fill, line, ink = None, RED_LINE, RED_TEXT
         else:
-            fill, line, ink = CARD, LINE, TEXT
+            fill, line, ink = CARD, EDGE, ACCENT
         if action is None:
-            fill, line, ink = None, LINE, OFF
+            fill, line, ink = None, EDGE, OFF
         lcd.box(MARGIN, y, width, height, RADIUS, fill, line)
         icon = icon or ICONS.get(english(label))
         font = lcd.FONT_TITLE if height == BIG_BUTTON else lcd.FONT_LABEL
@@ -914,7 +864,7 @@ class MenuLook:
         width = self.menu.ctx.display.width()
         if self.has_back:
             x = MARGIN - 4
-            lcd.box(x, y, HEAD, HEAD, RADIUS, CARD, LINE)
+            lcd.box(x, y, HEAD, HEAD, RADIUS, CARD, EDGE)
             lcd.icon(
                 x + (HEAD - ICON) // 2, y + (HEAD - ICON) // 2, "chevron-left", TEXT
             )
@@ -926,7 +876,7 @@ class MenuLook:
             tag = "%d / %d" % (view.offset // self.page_size + 1, pages)
             tag_width = lcd.text_width(tag, lcd.FONT_SMALL) + 14
             right -= tag_width
-            lcd.box(right, y + 8, tag_width, 20, 6, None, LINE)
+            lcd.box(right, y + 8, tag_width, 20, 6, None, EDGE)
             lcd.text(right + 7, y + 18, tag, DIM, lcd.FONT_SMALL)
             right -= 10
         if self.title:
@@ -967,8 +917,8 @@ class MenuLook:
             y = top + (i // 2) * (height + GAP)
             # the odd one out at the end takes the whole line
             width = full if i % 2 == 0 and i == len(rows) - 1 else half
-            lcd.box(x, y, width, height, RADIUS, CARD if action else None, LINE)
-            ink = TEXT if action else OFF
+            lcd.box(x, y, width, height, RADIUS, CARD if action else None, EDGE)
+            ink = ACCENT if action else OFF
             font = lcd.FONT_TITLE
             if lcd.text_width(label, font) > width - 24:
                 font = lcd.FONT_LABEL
@@ -1004,7 +954,7 @@ class MenuLook:
         # A menu of two or three entries keeps them at a normal size
         room_y = min(room_y, count * ROW_MAX)
         edges = [top + i * room_y // count for i in range(len(rows) + 1)]
-        lcd.box(MARGIN, top, width, edges[-1] - top, RADIUS, CARD, LINE)
+        lcd.box(MARGIN, top, width, edges[-1] - top, RADIUS, CARD, EDGE)
         icons = [ICONS.get(english(item[0])) for item in rows]
         lead = size + 12 if any(icons) else 0
         places = []
@@ -1018,7 +968,7 @@ class MenuLook:
             if icons[i]:
                 lcd.icon(x, middle - size // 2, icons[i], LEAD if action else OFF, size)
             room = width - 14 - lead - 14 - 14 - 8
-            ink = TEXT if action else OFF
+            ink = ACCENT if action else OFF
             if subs[i]:
                 lcd.text(x + lead, middle - 10, fit(label, font, room), ink, font)
                 lcd.text(

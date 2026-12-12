@@ -153,7 +153,7 @@ def test_p4_look_takes_the_theme(p4_ws35):
     from krux.krux_settings import Settings
     from krux.themes import THEMES, WHITE, theme
 
-    assert set(style_p4.PALETTES) == set(THEMES) == set(THEME_NAMES)
+    assert set(style_p4.ACCENTS) == set(THEMES) == set(THEME_NAMES)
     seen = set()
     for name in THEME_NAMES + ("Dark",):
         Settings().appearance.theme = name
@@ -163,7 +163,7 @@ def test_p4_look_takes_the_theme(p4_ws35):
         assert theme.highlight_color == style_p4.HIGHLIGHT
         # pages with a QR code ask for exactly this to choose its colours
         assert (theme.bg_color == WHITE) == (name == "Light")
-        seen.add((style_p4.BG, style_p4.TEXT, style_p4.HIGHLIGHT))
+        seen.add((style_p4.BG, style_p4.ACCENT, style_p4.EDGE))
     assert len(seen) == len(THEME_NAMES)
 
 
@@ -191,7 +191,10 @@ def test_p4_themes_can_be_read(p4_ws35, contrast_ratio):
             (style_p4.DIM, style_p4.BG),
             (style_p4.HIGHLIGHT, style_p4.BG),
             (style_p4.HIGHLIGHT, style_p4.CARD),
-            (style_p4.MAIN_TEXT, style_p4.MAIN_BG),
+            (style_p4.ACCENT, style_p4.CARD),
+            (style_p4.MAIN_TEXT, style_p4.ACCENT),
+            (style_p4.PATH, style_p4.CARD),
+            (style_p4.NUMBER, style_p4.CARD),
             (style_p4.RED_TEXT, style_p4.BG),
             (style_p4.PILL_TEXT, style_p4.PILL_BG),
             (style_p4.PILL_TEXT, style_p4.CARD),
@@ -199,9 +202,16 @@ def test_p4_themes_can_be_read(p4_ws35, contrast_ratio):
             assert contrast_ratio(ink, ground) >= 4.5, (name, hex(ink), hex(ground))
 
 
-def test_p4_borders_show_the_theme(p4_ws35, contrast_ratio):
+def test_p4_theme_colors_only_some_parts(p4_ws35):
+    """Orange, green and pink are the dark look with one colour on borders,
+    buttons, rows, the path and the numbers before words"""
     from krux import style_p4
 
-    for name in ("Orange", "CypherPunk", "CypherPink"):
-        style_p4.use_theme(name)
-        assert contrast_ratio(style_p4.LINE, style_p4.CARD) >= 3, name
+    plain = ("BG", "CARD", "LINE", "TEXT", "DIM", "LEAD", "HIGHLIGHT", "PILL_TEXT")
+    style_p4.use_theme("Dark")
+    dark = [getattr(style_p4, name) for name in plain]
+    for theme in ("Orange", "CypherPunk", "CypherPink"):
+        style_p4.use_theme(theme)
+        assert [getattr(style_p4, name) for name in plain] == dark
+        assert style_p4.ACCENT == style_p4.PATH == style_p4.NUMBER
+        assert len({style_p4.ACCENT, style_p4.EDGE, style_p4.TEXT}) == 3
