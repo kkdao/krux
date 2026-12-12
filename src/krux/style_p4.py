@@ -260,12 +260,12 @@ def wrap(text, font, width):
 
 
 def draw_centered_lines(
-    ctx, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark="", step=LINE_HEIGHT
+    display, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark="", step=LINE_HEIGHT
 ):
     """Lines of text, each in the middle of the screen, the first one's
     row starting at y. A line that holds mark is drawn in the highlight
     colour up to the end of mark."""
-    width = ctx.display.width()
+    width = display.width()
     for i, line in enumerate(lines):
         if not line:
             continue
@@ -281,6 +281,38 @@ def is_plain(text):
     enough to be an address or a key, which stay in the font where every
     letter is as wide as the next"""
     return all(len(line) <= 34 for line in text.split("\n"))
+
+
+# What Krux writes before amounts, fingerprints and paths
+DATA_MARKS = "₿⊚↳"
+
+
+def is_message(text, mark=""):
+    """True for a text that only tells something. False for one that holds
+    what a user compares or types: an amount, an address, a hash, a path.
+    Those keep the font where every letter is as wide as the next, and the
+    place Krux puts them, since some pages draw parts of them once more."""
+    if not isinstance(text, str) or mark not in ("", ":"):
+        return False
+    if any(char.isdigit() or char in DATA_MARKS for char in text):
+        return False
+    if lcd.string_has_wide_glyph(text):
+        return False
+    return all(len(word) <= 20 for word in text.replace("\n", " ").split(" "))
+
+
+def draw_message(display, text, color=TEXT, mark=""):
+    """A message in the middle of the screen, larger when it is short.
+    Returns how many of Krux's text rows it takes."""
+    width, height = display.width(), display.height()
+    font, step = lcd.FONT_BIG, 30
+    lines = wrap(text, font, width - 2 * MARGIN)
+    if len(lines) > 5:
+        font, step = lcd.FONT_TITLE, LINE_HEIGHT
+        lines = wrap(text, font, width - 2 * MARGIN)
+    top = max((height - len(lines) * step) // 2, 0)
+    draw_centered_lines(display, lines, top, color, font, mark, step)
+    return (len(lines) * step + LINE_HEIGHT - 1) // LINE_HEIGHT
 
 
 def draw_wallet_box(ctx, info, fingerprint):
@@ -303,7 +335,9 @@ def draw_wallet_box(ctx, info, fingerprint):
             line = line[line.find("m/") :]
             font = lcd.FONT_DATA
         line = fit(line, font, width - 4 * MARGIN)
-        lcd.text((width - lcd.text_width(line, font)) // 2, y, line, TEXT, font)
+        # a test network stands out, as in the top bar
+        ink = PILL_TEXT if line in ("Testnet", "Regtest", "Signet") else TEXT
+        lcd.text((width - lcd.text_width(line, font)) // 2, y, line, ink, font)
     return top + height
 
 
@@ -378,7 +412,7 @@ def prompt(ctx, text, offset_y=0, highlight_prefix=""):
     # as in Krux, a question of several lines grows upwards from its place
     y = offset_y - (len(lines) - 1) * LINE_HEIGHT
     y = max(min(y, top - GAP - len(lines) * LINE_HEIGHT), 0)
-    draw_centered_lines(ctx, lines, y, mark=highlight_prefix)
+    draw_centered_lines(ctx.display, lines, y, mark=highlight_prefix)
     touch = ctx.input.touch
     while True:
         # the left half answers No, the right half Yes
@@ -408,6 +442,8 @@ def value_name(setting, value):
     """What a setting's value is called on the screen"""
     if setting.attr == "locale":
         return LANGUAGES.get(value, value)
+    if setting.attr == "network":
+        return {"main": "Mainnet", "test": "Testnet"}.get(value, value)
     if value is True:
         return t("Yes")
     if value is False:

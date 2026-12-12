@@ -23,6 +23,7 @@
 from embit.networks import NETWORKS
 from embit.bip32 import HARDENED_INDEX
 from krux.display import FONT_HEIGHT, DEFAULT_PADDING, BOTTOM_PROMPT_LINE
+from krux.kboard import kboard
 from krux.krux_settings import t
 from krux.pages import (
     Page,
@@ -203,7 +204,18 @@ class WalletSettings(Page):
             )
 
             self.ctx.display.clear()
-            info_len = self.ctx.display.draw_hcentered_text(wallet_info, info_box=True)
+            if kboard.is_p4:
+                from krux.style_p4 import draw_wallet_box
+
+                offset = draw_wallet_box(
+                    self.ctx, wallet_info, key.fingerprint_hex_str()
+                )
+            else:
+                offset = (
+                    self.ctx.display.draw_hcentered_text(wallet_info, info_box=True)
+                    * FONT_HEIGHT
+                    + DEFAULT_PADDING
+                )
 
             # if the wallet is P2SH, we need to change
             # the "Account" label to "Cossiger Index"
@@ -221,15 +233,16 @@ class WalletSettings(Page):
                     (t("Script Type"), lambda: None),
                     (account_txt, lambda: None),
                 ],
-                offset=info_len * FONT_HEIGHT + DEFAULT_PADDING,
+                offset=offset,
             )
 
             # draw network with highlight color
-            self.ctx.display.draw_hcentered_text(
-                network_name,
-                color=Utils.get_network_color(network_name),
-                bg_color=theme.info_bg_color,
-            )
+            if not kboard.is_p4:
+                self.ctx.display.draw_hcentered_text(
+                    network_name,
+                    color=Utils.get_network_color(network_name),
+                    bg_color=theme.info_bg_color,
+                )
 
             index, _ = submenu.run_loop()
             if index == submenu.back_index:

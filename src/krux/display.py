@@ -506,6 +506,11 @@ class Display:
         self, text, color=theme.fg_color, bg_color=theme.bg_color, highlight_prefix=""
     ):
         """Draws text horizontally and vertically centered on the display"""
+        if kboard.is_p4:
+            from krux import style_p4
+
+            if style_p4.is_message(text, highlight_prefix):
+                return style_p4.draw_message(self, text, color, highlight_prefix)
         lines = self.to_lines(text)
         offset_y = self.get_center_offset_y(len(lines))
 

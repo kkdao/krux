@@ -160,16 +160,20 @@ class Touch:
     #             theme.fg_color,
     #         )
 
+    def _touched_index(self, data):
+        """The place of a touched point among the rectangles or, when none
+        are set, the regions"""
+        if self.rects:
+            # a finger that slides off its rectangle keeps it
+            index = self._rect_index(data)
+            return self.index if index is None else index
+        return self._extract_index(data)
+
     def _extract_index(self, data):
         """
         Gets an index from touched points, x and y delimiters.
         The index is calculated based on the position of the touch within the defined regions.
         """
-        if self.rects:
-            # a finger that slides off its rectangle keeps it
-            index = self._rect_index(data)
-            return self.index if index is None else index
-
         y_index = 0
         x_index = 0
 
@@ -225,7 +229,7 @@ class Touch:
         if self.state == IDLE:
             self.state = PRESSED
             self.press_point = [data]
-            self.index = self._extract_index(self.press_point[0])
+            self.index = self._touched_index(self.press_point[0])
         # Calculare an average (max. 10 samples) pressed point to increase precision
         elif self.state == PRESSED and len(self.press_point) < 10:
             self.press_point.append(data)
@@ -237,7 +241,7 @@ class Touch:
                 y += self.press_point[n][1]
             x //= len_press
             y //= len_press
-            self.index = self._extract_index((x, y))
+            self.index = self._touched_index((x, y))
         self.release_point = data
 
     def current_state(self):

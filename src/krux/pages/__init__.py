@@ -328,7 +328,7 @@ class Page:
             )
             step = 30 if len(lines) < 4 else FONT_HEIGHT
             style_p4.draw_centered_lines(
-                self.ctx,
+                self.ctx.display,
                 lines,
                 qr_offset_val,
                 font=lcd.FONT_BIG if step == 30 else lcd.FONT_TITLE,
@@ -356,7 +356,7 @@ class Page:
                     display_width - 2 * style_p4.MARGIN,
                 )
                 style_p4.draw_centered_lines(
-                    self.ctx, hint, cursor_y, style_p4.DIM, lcd.FONT_LABEL
+                    self.ctx.display, hint, cursor_y, style_p4.DIM, lcd.FONT_LABEL
                 )
             else:
                 self.ctx.display.draw_hcentered_text(
