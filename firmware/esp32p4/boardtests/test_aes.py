@@ -57,7 +57,7 @@ b = ucryptolib.aes(k256, ucryptolib.MODE_GCM, giv); check("GCM 256 odd length", 
 buf = bytearray(32)
 r = ucryptolib.aes(key, ucryptolib.MODE_ECB).encrypt(pt, buf)
 check("output buffer", r is buf and bytes(buf) == h("3ad77bb40d7a3660a89ecaf32466ef97f5d3d58503b9699de785895a96fdbaaf"))
-for bad_call in (lambda: ucryptolib.aes(b"short", 3), lambda: ucryptolib.aes(key, 9), lambda: ucryptolib.aes(key, 2, b"123"), lambda: ucryptolib.aes(key, 3).encrypt(b"123"), lambda: ucryptolib.aes(key, 3).digest()):
+for bad_call in (lambda: ucryptolib.aes(b"short", 3), lambda: ucryptolib.aes(key, 9), lambda: ucryptolib.aes(key, 2, b"123"), lambda: ucryptolib.aes(key, 3).encrypt(b"123"), lambda: ucryptolib.aes(key, 3).digest(), lambda: ucryptolib.aes(bytes(24), 1), lambda: ucryptolib.aes(key, ucryptolib.MODE_GCM), lambda: ucryptolib.aes(key, ucryptolib.MODE_GCM, nonce=giv), lambda: ucryptolib.aes(key, ucryptolib.MODE_GCM, giv).verify(bytes(4)), lambda: ucryptolib.aes(key, ucryptolib.MODE_GCM, giv).digest()):
     try:
         bad_call(); ok = False
     except ValueError:

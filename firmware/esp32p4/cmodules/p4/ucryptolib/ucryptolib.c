@@ -35,6 +35,7 @@ typedef struct _aes_obj_t {
     uint8_t mode;
     uint8_t iv[16];
     uint8_t tag[TAG_LEN];
+    bool has_tag;  // a GCM call has worked since the object was made
 } aes_obj_t;
 
 static void wipe(void *p, size_t n) {
@@ -65,8 +66,9 @@ static mp_obj_t aes_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_
 
     mp_buffer_info_t key;
     mp_get_buffer_raise(args[ARG_key].u_obj, &key, MP_BUFFER_READ);
-    if (key.len != 16 && key.len != 24 && key.len != 32) {
-        mp_raise_ValueError(MP_ERROR_TEXT("key must be 16/24/32 bytes"));
+    // this chip's engine has no AES-192
+    if (key.len != 16 && key.len != 32) {
+        mp_raise_ValueError(MP_ERROR_TEXT("key must be 16/32 bytes"));
     }
     mp_int_t mode = args[ARG_mode].u_int;
     if (mode <= MODE_MIN || mode >= MODE_MAX) {
@@ -79,6 +81,12 @@ static mp_obj_t aes_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_
         }
     } else if (args[ARG_mac_len].u_int != TAG_LEN) {
         mp_raise_ValueError(MP_ERROR_TEXT("mac_len is only valid for GCM mode"));
+    }
+    if (mode != MODE_CTR && args[ARG_nonce].u_obj != mp_const_none) {
+        mp_raise_ValueError(MP_ERROR_TEXT("nonce is only valid for CTR mode"));
+    }
+    if (mode == MODE_GCM && args[ARG_iv].u_obj == mp_const_none) {
+        mp_raise_ValueError(MP_ERROR_TEXT("GCM requires IV"));
     }
 
     uint8_t iv[16] = {0};
@@ -123,17 +131,18 @@ static mp_obj_t aes_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_
     o->mode = mode;
     memcpy(o->iv, iv, sizeof(iv));
     memset(o->tag, 0, sizeof(o->tag));
+    o->has_tag = false;
     return MP_OBJ_FROM_PTR(o);
 }
 
-static void ctr_block(esp_aes_context *ctx, const uint8_t *nonce, uint32_t counter, uint8_t *stream) {
+static int ctr_block(esp_aes_context *ctx, const uint8_t *nonce, uint32_t counter, uint8_t *stream) {
     uint8_t block[16];
     memcpy(block, nonce, 12);
     block[12] = counter >> 24;
     block[13] = counter >> 16;
     block[14] = counter >> 8;
     block[15] = counter;
-    check(esp_aes_crypt_ecb(ctx, ESP_AES_ENCRYPT, block, stream));
+    return esp_aes_crypt_ecb(ctx, ESP_AES_ENCRYPT, block, stream);
 }
 
 static mp_obj_t aes_run(size_t n_args, const mp_obj_t *args, bool encrypt) {
@@ -160,6 +169,7 @@ static mp_obj_t aes_run(size_t n_args, const mp_obj_t *args, bool encrypt) {
 
     int err = 0;
     if (self->mode == MODE_GCM) {
+        self->has_tag = false;
         uint8_t tag[16];
         esp_gcm_context gcm;
         esp_aes_gcm_init(&gcm);
@@ -171,6 +181,7 @@ static mp_obj_t aes_run(size_t n_args, const mp_obj_t *args, bool encrypt) {
         esp_aes_gcm_free(&gcm);
         if (err == 0) {
             memcpy(self->tag, tag, TAG_LEN);
+            self->has_tag = true;
         }
         wipe(tag, sizeof(tag));
     } else {
@@ -189,19 +200,14 @@ static mp_obj_t aes_run(size_t n_args, const mp_obj_t *args, bool encrypt) {
             uint32_t counter = ((uint32_t)self->iv[12] << 24) | ((uint32_t)self->iv[13] << 16) |
                 ((uint32_t)self->iv[14] << 8) | self->iv[15];
             uint8_t stream[16];
-            nlr_buf_t nlr;
-            if (nlr_push(&nlr) == 0) {
-                for (size_t i = 0; i < in.len; i += 16, counter++) {
-                    ctr_block(&ctx, self->iv, counter, stream);
-                    for (size_t j = 0; j < 16 && i + j < in.len; j++) {
-                        out[i + j] = src[i + j] ^ stream[j];
-                    }
+            for (size_t i = 0; i < in.len; i += 16, counter++) {
+                err = ctr_block(&ctx, self->iv, counter, stream);
+                if (err != 0) {
+                    break;
                 }
-                nlr_pop();
-            } else {
-                wipe(stream, sizeof(stream));
-                esp_aes_free(&ctx);
-                nlr_jump(nlr.ret_val);
+                for (size_t j = 0; j < 16 && i + j < in.len; j++) {
+                    out[i + j] = src[i + j] ^ stream[j];
+                }
             }
             wipe(stream, sizeof(stream));
         }
@@ -232,12 +238,19 @@ static mp_obj_t aes_decrypt(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(aes_decrypt_obj, 2, 3, aes_decrypt);
 
+static void need_tag(const aes_obj_t *self) {
+    if (!self->has_tag) {
+        mp_raise_ValueError(MP_ERROR_TEXT("nothing was encrypted or decrypted yet"));
+    }
+}
+
 // digest(): the 4 byte tag of the last GCM encrypt() or decrypt()
 static mp_obj_t aes_digest(mp_obj_t self_in) {
     aes_obj_t *self = MP_OBJ_TO_PTR(self_in);
     if (self->mode != MODE_GCM) {
         mp_raise_ValueError(MP_ERROR_TEXT("tag is only available in GCM mode"));
     }
+    need_tag(self);
     return mp_obj_new_bytes(self->tag, TAG_LEN);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(aes_digest_obj, aes_digest);
@@ -248,6 +261,7 @@ static mp_obj_t aes_verify(mp_obj_t self_in, mp_obj_t tag_in) {
     if (self->mode != MODE_GCM) {
         mp_raise_ValueError(MP_ERROR_TEXT("tag verification only available in GCM mode"));
     }
+    need_tag(self);
     mp_buffer_info_t tag;
     mp_get_buffer_raise(tag_in, &tag, MP_BUFFER_READ);
     if (tag.len != TAG_LEN) {
