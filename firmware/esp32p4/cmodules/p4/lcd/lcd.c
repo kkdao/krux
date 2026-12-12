@@ -10,7 +10,7 @@
 // What follows MaixPy on purpose:
 //  - colours are RGB565 with the two bytes swapped (RED is 0x00F8), which
 //    is how Krux's themes hold them
-//  - text sits in cells, 12 by 24 pixels, 24 wide for the glyphs MaixPy
+//  - text sits in cells, 12 by 24 units, 24 wide for the glyphs MaixPy
 //    calls wide, and draw_string paints the cells' background first
 //  - a line stops one pixel short of its end point and fill_rectangle
 //    covers exactly w by h pixels
@@ -40,8 +40,10 @@
 #define LV_TASK_STACK (16 * 1024)
 
 // The text cell, and the range MaixPy's font code calls wide.
-#define CELL_W 12
-#define CELL_H 24
+// In layout units, see krux_board.h, and in pixels.
+#define CELL_UNITS 12
+#define CELL_W KRUX_PX(CELL_UNITS)
+#define CELL_H KRUX_PX(24)
 #define WIDE_W (2 * CELL_W)
 #define WIDE_MIN 0x3000
 #define WIDE_MAX 0xFFEF
@@ -51,15 +53,36 @@
 #define C_RED 0x00F8
 #define C_WHITE 0xFFFF
 
-// JetBrains Mono at size 20, which advances 12 pixels a glyph. Its line is
-// 26 pixels high, so a row is drawn one pixel up and cut to the cell.
+// The fonts keep the names of their sizes in layout units on every board.
+// JetBrains Mono at size 20 advances 12 units a glyph. Its line is 26 units
+// high, so a row is drawn a bit up and cut to the cell.
 extern const lv_font_t krux_mono20;
 // The new look's fonts: Inter in five sizes, and JetBrains Mono for data.
 extern const lv_font_t krux_hero26, krux_title16, krux_label14, krux_sub12, krux_small11, krux_data13, krux_big20;
-#define FONT_Y_SHIFT (-1)
+#define FONT_Y_SHIFT ((CELL_H - lv_font_get_line_height(&krux_mono20)) / 2)
 
 #define SCR_W KRUX_SCREEN_W
 #define SCR_H KRUX_SCREEN_H
+
+// The same screen in layout units, which is what Python is told and what it
+// passes to every call here. The last unit may reach past the last row.
+#define UNITS_W 320
+#define UNITS_H ((SCR_H * KRUX_SCALE_DEN + KRUX_SCALE_NUM - 1) / KRUX_SCALE_NUM)
+// The thickness of a line one unit wide.
+#define THIN (KRUX_SCALE_NUM / KRUX_SCALE_DEN)
+
+// The first pixel of a unit, also left of and above the screen. A box from
+// x on, w wide, goes from px(x) to px(x + w) - 1, so that two boxes side by
+// side touch and never overlap.
+static inline mp_int_t px(mp_int_t units) {
+    mp_int_t n = units * KRUX_SCALE_NUM;
+    return n >= 0 ? n / KRUX_SCALE_DEN : -((-n + KRUX_SCALE_DEN - 1) / KRUX_SCALE_DEN);
+}
+
+// How many units so many pixels take up.
+static inline mp_int_t units_of(mp_int_t pixels) {
+    return (pixels * KRUX_SCALE_DEN + KRUX_SCALE_NUM - 1) / KRUX_SCALE_NUM;
+}
 
 static SemaphoreHandle_t s_lock;
 static lv_obj_t *s_canvas;
@@ -156,14 +179,9 @@ static void fill_box(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_
     }
 }
 
-static inline void put(mp_int_t x, mp_int_t y, uint16_t pixel) {
-    if (x >= 0 && y >= s_top && x < SCR_W && y <= s_bottom) {
-        s_pixels[y * SCR_W + x] = pixel;
-    }
-}
-
 // A line as MaixPy draws it: a level or upright one stops one pixel short
 // of its end. MaixPy draws no slanted line at all, here it is drawn whole.
+// The ends are in pixels.
 static void line(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_t pixel) {
     if (x0 == x1 && y0 == y1) {
         return;
@@ -174,7 +192,7 @@ static void line(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_t pi
             x0 = x1;
             x1 = t;
         }
-        fill_box(x0, y0, x1 - 1, y0, pixel);
+        fill_box(x0, y0, x1 - 1, y0 + THIN - 1, pixel);
         return;
     }
     if (x0 == x1) {
@@ -183,7 +201,7 @@ static void line(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_t pi
             y0 = y1;
             y1 = t;
         }
-        fill_box(x0, y0, x0, y1 - 1, pixel);
+        fill_box(x0, y0, x0 + THIN - 1, y1 - 1, pixel);
         return;
     }
     mp_int_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
@@ -191,7 +209,7 @@ static void line(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_t pi
     mp_int_t err = dx + dy;
     // an end far off the screen must not keep this loop busy
     for (mp_int_t steps = 0; steps < 4 * (SCR_W + SCR_H); steps++) {
-        put(x0, y0, pixel);
+        fill_box(x0, y0, x0 + THIN - 1, y0 + THIN - 1, pixel);
         if (x0 == x1 && y0 == y1) {
             break;
         }
@@ -317,6 +335,7 @@ static size_t utf8_put(char *out, uint32_t c) {
     return 4;
 }
 
+// `size` is in layout units, as Python asks for it.
 static const krux_icon_t *find_icon(const char *name, mp_int_t size) {
     for (size_t i = 0; i < krux_icon_count; i++) {
         if (krux_icons[i].size == size && strcmp(krux_icons[i].name, name) == 0) {
@@ -326,9 +345,9 @@ static const krux_icon_t *find_icon(const char *name, mp_int_t size) {
     return NULL;
 }
 
-// Draws an icon over whatever is there. The lock is held.
+// Draws an icon over whatever is there, at a pixel. The lock is held.
 static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t ink) {
-    mp_int_t size = icon->size;
+    mp_int_t size = icon->pixels;
     uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
     for (mp_int_t row = 0; row < size; row++) {
         mp_int_t py = y + row;
@@ -336,12 +355,12 @@ static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t
             continue;
         }
         for (mp_int_t col = 0; col < size; col++) {
-            mp_int_t px = x + col;
+            mp_int_t at = x + col;
             uint32_t a = icon->coverage[row * size + col];
-            if (a == 0 || px < 0 || px >= SCR_W) {
+            if (a == 0 || at < 0 || at >= SCR_W) {
                 continue;
             }
-            uint16_t *p = &s_pixels[py * SCR_W + px];
+            uint16_t *p = &s_pixels[py * SCR_W + at];
             uint32_t r = (*p >> 11) & 0x1f, g = (*p >> 5) & 0x3f, b = *p & 0x1f;
             r = (ir * a + r * (255 - a) + 127) / 255;
             g = (ig * a + g * (255 - a) + 127) / 255;
@@ -383,7 +402,7 @@ static void draw_run(lv_layer_t *layer, mp_int_t x, mp_int_t y, const char *run,
 // draw_string(x, y, text, color=RED, bg=BLACK)
 static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
     need_init();
-    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t x = px(mp_obj_get_int(args[0])), y = px(mp_obj_get_int(args[1]));
     const char *text = mp_obj_str_get_str(args[2]);
     mp_int_t fg = n_args > 3 ? mp_obj_get_int(args[3]) : C_RED;
     mp_int_t bg = n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK;
@@ -436,7 +455,7 @@ static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
         const krux_icon_t *mark = mark_icon(c);
         if (mark != NULL) {
             // in the middle of its cell and the space after it
-            blend_icon(cx + (2 * CELL_W - mark->size) / 2, y + (CELL_H - mark->size) / 2, mark,
+            blend_icon(cx + (2 * CELL_W - mark->pixels) / 2, y + (CELL_H - mark->pixels) / 2, mark,
                 pixel_of(fg));
             c = ' ';
         }
@@ -451,7 +470,7 @@ static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_string_obj, 3, 5, lcd_draw_string);
 
 static mp_obj_t lcd_string_width_px(mp_obj_t text) {
-    return mp_obj_new_int(text_width(mp_obj_str_get_str(text)));
+    return mp_obj_new_int(units_of(text_width(mp_obj_str_get_str(text))));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(lcd_string_width_px_obj, lcd_string_width_px);
 
@@ -465,6 +484,14 @@ static mp_obj_t lcd_string_has_wide_glyph(mp_obj_t text) {
     return MP_OBJ_NEW_SMALL_INT(0);
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(lcd_string_has_wide_glyph_obj, lcd_string_has_wide_glyph);
+
+// Where a column or a row of the canvas lies in a picture: between pixel
+// `at` and pixel `next`, `part` of 32 of the way.
+typedef struct {
+    uint16_t at, next;
+    uint8_t part;
+} place_t;
+static place_t *s_places;  // one for each column, then one for each row
 
 // ---- start up and state ----
 
@@ -481,7 +508,8 @@ static mp_obj_t lcd_init(size_t n_args, const mp_obj_t *args, mp_map_t *kw_args)
     size_t size = (size_t)SCR_W * SCR_H * 2;
     // the canvas is in the large memory, outside LVGL's own pool
     s_pixels = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM);
-    if (!s_pixels) {
+    s_places = heap_caps_aligned_alloc(64, (SCR_W + SCR_H) * sizeof(place_t), MALLOC_CAP_SPIRAM);
+    if (!s_pixels || !s_places) {
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no memory for the canvas"));
     }
     memset(s_pixels, 0, size);
@@ -518,12 +546,12 @@ static bool upright(void) {
 }
 
 static mp_obj_t lcd_width(void) {
-    return MP_OBJ_NEW_SMALL_INT(upright() ? SCR_W : SCR_H);
+    return MP_OBJ_NEW_SMALL_INT(upright() ? UNITS_W : UNITS_H);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(lcd_width_obj, lcd_width);
 
 static mp_obj_t lcd_height(void) {
-    return MP_OBJ_NEW_SMALL_INT(upright() ? SCR_H : SCR_W);
+    return MP_OBJ_NEW_SMALL_INT(upright() ? UNITS_H : UNITS_W);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(lcd_height_obj, lcd_height);
 
@@ -586,10 +614,11 @@ static mp_obj_t lcd_fill_rectangle(size_t n_args, const mp_obj_t *args) {
     if (radius > h / 2 - 1) {
         radius = h / 2 - 1;
     }
+    mp_int_t x0 = px(x), y0 = px(y), x1 = px(x + w) - 1, y1 = px(y + h) - 1;
     lock();
     if (radius <= 0) {
-        fill_box(x, y, x + w - 1, y + h - 1, pixel_of(c));
-        changed(x, y, x + w - 1, y + h - 1);
+        fill_box(x0, y0, x1, y1, pixel_of(c));
+        changed(x0, y0, x1, y1);
     } else {
         lv_layer_t layer;
         (void)layer_begin(&layer, 0, 0, SCR_W - 1, SCR_H - 1);
@@ -597,10 +626,10 @@ static mp_obj_t lcd_fill_rectangle(size_t n_args, const mp_obj_t *args) {
         lv_draw_rect_dsc_init(&dsc);
         dsc.bg_color = lv_color_of(c);
         dsc.bg_opa = LV_OPA_COVER;
-        dsc.radius = radius;
-        lv_area_t area = {x, y, x + w - 1, y + h - 1};
+        dsc.radius = px(radius);
+        lv_area_t area = {x0, y0, x1, y1};
         lv_draw_rect(&layer, &dsc, &area);
-        layer_end(&layer, x, y, x + w - 1, y + h - 1);
+        layer_end(&layer, x0, y0, x1, y1);
     }
     unlock();
     return mp_const_none;
@@ -610,12 +639,12 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_fill_rectangle_obj, 5, 6, lcd_fil
 // draw_line(x0, y0, x1, y1, color=BLACK)
 static mp_obj_t lcd_draw_line(size_t n_args, const mp_obj_t *args) {
     need_init();
-    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
-    mp_int_t x1 = mp_obj_get_int(args[2]), y1 = mp_obj_get_int(args[3]);
+    mp_int_t x0 = px(mp_obj_get_int(args[0])), y0 = px(mp_obj_get_int(args[1]));
+    mp_int_t x1 = px(mp_obj_get_int(args[2])), y1 = px(mp_obj_get_int(args[3]));
     mp_int_t c = n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK;
     lock();
     line(x0, y0, x1, y1, pixel_of(c));
-    changed(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 < x1 ? x1 : x0, y0 < y1 ? y1 : y0);
+    changed(MIN(x0, x1), MIN(y0, y1), MAX(x0, x1) + THIN - 1, MAX(y0, y1) + THIN - 1);
     unlock();
     return mp_const_none;
 }
@@ -627,15 +656,17 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_line_obj, 4, 5, lcd_draw_lin
 static mp_obj_t lcd_draw_outline(size_t n_args, const mp_obj_t *args) {
     need_init();
     mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
-    mp_int_t x1 = x0 + mp_obj_get_int(args[2]), y1 = y0 + mp_obj_get_int(args[3]);
+    mp_int_t x1 = px(x0 + mp_obj_get_int(args[2])), y1 = px(y0 + mp_obj_get_int(args[3]));
+    x0 = px(x0);
+    y0 = px(y0);
     uint16_t pixel = pixel_of(n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK);
     lock();
     line(x0, y0, x1, y0, pixel);
     line(x0, y1, x1, y1, pixel);
     line(x0, y0, x0, y1, pixel);
     line(x1, y0, x1, y1, pixel);
-    put(x1, y1, pixel);
-    changed(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 < x1 ? x1 : x0, y0 < y1 ? y1 : y0);
+    fill_box(x1, y1, x1 + THIN - 1, y1 + THIN - 1, pixel);
+    changed(MIN(x0, x1), MIN(y0, y1), MAX(x0, x1) + THIN - 1, MAX(y0, y1) + THIN - 1);
     unlock();
     return mp_const_none;
 }
@@ -652,16 +683,17 @@ static mp_obj_t lcd_draw_circle(size_t n_args, const mp_obj_t *args) {
     if (r < 0) {
         return mp_const_none;
     }
-    mp_int_t x0 = x - r, y0 = y - r, x1 = x + r, y1 = y + r;
+    lv_area_t area = {px(x - r), px(y - r), px(x + r + 1) - 1, px(y + r + 1) - 1};
+    mp_int_t x0 = area.x1, y0 = area.y1, x1 = area.x2, y1 = area.y2;
     if (quadrant == 1 || quadrant == 4) {
-        x0 = x;
+        x0 = px(x);
     } else if (quadrant == 2 || quadrant == 3) {
-        x1 = x;
+        x1 = px(x + 1) - 1;
     }
     if (quadrant == 1 || quadrant == 2) {
-        y1 = y;
+        y1 = px(y + 1) - 1;
     } else if (quadrant == 3 || quadrant == 4) {
-        y0 = y;
+        y0 = px(y);
     }
     if (!clip(&x0, &y0, &x1, &y1)) {
         return mp_const_none;
@@ -674,7 +706,6 @@ static mp_obj_t lcd_draw_circle(size_t n_args, const mp_obj_t *args) {
     dsc.bg_color = lv_color_of(c);
     dsc.bg_opa = LV_OPA_COVER;
     dsc.radius = LV_RADIUS_CIRCLE;
-    lv_area_t area = {x - r, y - r, x + r, y + r};
     lv_draw_rect(&layer, &dsc, &area);
     layer_end(&layer, x0, y0, x1, y1);
     unlock();
@@ -683,10 +714,12 @@ static mp_obj_t lcd_draw_circle(size_t n_args, const mp_obj_t *args) {
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_circle_obj, 4, 5, lcd_draw_circle);
 
 // draw_qr_code_binary(x, y, code, max_width, dark=BLACK, light=WHITE,
-// bg=BLACK). `code` is what qrcode.encode() returns, one bit a module, the
+// bg=BLACK, on_grid=False). `code` is what qrcode.encode() returns, one bit a module, the
 // low bit first. The code is drawn in whole pixels a module, in the middle
 // of a max_width square whose rest is painted in the background colour.
-// The sums are MaixPy's.
+// The sums are MaixPy's, in pixels of this screen, so every module is the
+// same size and as large as it can be. With on_grid they are done in layout
+// units, the way Python does them when it draws a grid over the code.
 static mp_obj_t lcd_draw_qr_code_binary(size_t n_args, const mp_obj_t *args) {
     need_init();
     mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
@@ -704,31 +737,92 @@ static mp_obj_t lcd_draw_qr_code_binary(size_t n_args, const mp_obj_t *args) {
     while ((size_t)(size + 1) * (size + 1) <= code.len * 8) {
         size++;
     }
-    mp_int_t scale = max_width / (size + 2);  // room for a border one module wide
-    mp_int_t width = size * scale;
-    mp_int_t border = (max_width - width) / 2;
+    const bool on_grid = n_args > 7 && mp_obj_is_true(args[7]);
+    const mp_int_t left = px(x0), top = px(y0);
+    const mp_int_t right = px(x0 + max_width) - 1, bottom = px(y0 + max_width) - 1;
+    const mp_int_t room = on_grid ? max_width : right - left + 1;
+    mp_int_t scale = room / (size + 2);  // room for a border one module wide
+    mp_int_t border = (room - size * scale) / 2;
     const uint8_t *bits = code.buf;
     lock();
-    fill_box(x0, y0, x0 + max_width - 1, y0 + max_width - 1, bg);
+    fill_box(left, top, right, bottom, bg);
     for (mp_int_t my = 0; my < size; my++) {
         for (mp_int_t mx = 0; mx < size; mx++) {
             mp_int_t i = my * size + mx;
             uint16_t pixel = bits[i >> 3] & (1 << (i & 7)) ? dark : light;
-            mp_int_t px = x0 + border + mx * scale, py = y0 + border + my * scale;
-            fill_box(px, py, px + scale - 1, py + scale - 1, pixel);
+            mp_int_t mx0 = border + mx * scale, my0 = border + my * scale;
+            if (on_grid) {
+                fill_box(px(x0 + mx0), px(y0 + my0), px(x0 + mx0 + scale) - 1,
+                    px(y0 + my0 + scale) - 1, pixel);
+            } else {
+                fill_box(left + mx0, top + my0, left + mx0 + scale - 1, top + my0 + scale - 1,
+                    pixel);
+            }
         }
     }
-    changed(x0, y0, x0 + max_width - 1, y0 + max_width - 1);
+    changed(left, top, right, bottom);
     unlock();
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_qr_code_binary_obj, 4, 7, lcd_draw_qr_code_binary);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_qr_code_binary_obj, 4, 8, lcd_draw_qr_code_binary);
+
+// Fills in `count` places, over `size` picture pixels from `first` on,
+// from the last one back when `back` is set. The middle of a canvas pixel
+// is looked up, so a picture shown at its own size comes out untouched.
+static void places(place_t *out, mp_int_t count, mp_int_t first, mp_int_t size, bool back) {
+    for (mp_int_t i = 0; i < count; i++) {
+        mp_int_t at = ((2 * i + 1) * KRUX_SCALE_DEN * 16) / KRUX_SCALE_NUM - 16;
+        at = MIN(MAX(at, 0), (size - 1) * 32);
+        place_t *p = &out[back ? count - 1 - i : i];
+        p->at = first + at / 32;
+        p->next = first + MIN(at / 32 + 1, size - 1);
+        p->part = at % 32;
+    }
+}
+
+// A picture's pixel with its green moved up out of the way, so that all
+// three colours can be mixed in one go.
+#define SPREAD_MASK 0x07e0f81f
+
+static inline uint32_t spread(const krux_image_obj_t *img, mp_int_t x, mp_int_t y) {
+    uint32_t v;
+    if (img->bpp == 2) {
+        v = ((const uint16_t *)img->px)[y * img->w + x];
+    } else {
+        v = img->px[y * img->w + x];
+        v = ((v >> 3) << 11) | ((v >> 2) << 5) | (v >> 3);
+    }
+    return (v | v << 16) & SPREAD_MASK;
+}
+
+static inline uint32_t between(uint32_t a, uint32_t b, uint32_t part) {
+    return ((a * (32 - part) + b * part) >> 5) & SPREAD_MASK;
+}
+
+static inline uint16_t picture_at(const krux_image_obj_t *img, const place_t *x, const place_t *y) {
+    if (KRUX_SCALE_NUM == KRUX_SCALE_DEN && img->bpp == 2) {
+        return ((const uint16_t *)img->px)[y->at * img->w + x->at];
+    }
+    uint32_t v = spread(img, x->at, y->at);
+    if (x->part) {
+        v = between(v, spread(img, x->next, y->at), x->part);
+    }
+    if (y->part) {
+        uint32_t below = spread(img, x->at, y->next);
+        if (x->part) {
+            below = between(below, spread(img, x->next, y->next), x->part);
+        }
+        v = between(v, below, y->part);
+    }
+    return (uint16_t)(v | v >> 16);
+}
 
 // display(img, oft=(x, y), roi=(x, y, w, h)): puts a picture, or the part
 // of it roi names, on the screen at oft, cut off at the screen's edges.
 // Without oft it goes in the middle. Places are counted in the rotation
 // now set, so on the side x runs down the upright screen, and 2 and 0 are
-// half a turn apart.
+// half a turn apart. A picture pixel is one layout unit, so on a board with
+// more pixels the picture is drawn larger, smoothly.
 static mp_obj_t lcd_display(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
     enum { ARG_img, ARG_oft, ARG_roi };
     static const mp_arg_t allowed[] = {
@@ -758,7 +852,7 @@ static mp_obj_t lcd_display(size_t n_args, const mp_obj_t *pos_args, mp_map_t *k
     }
 
     // where it goes, cut to the screen
-    const mp_int_t sw = upright() ? SCR_W : SCR_H, sh = upright() ? SCR_H : SCR_W;
+    const mp_int_t sw = upright() ? UNITS_W : UNITS_H, sh = upright() ? UNITS_H : UNITS_W;
     mp_int_t x = (sw - rw) / 2, y = (sh - rh) / 2;
     if (args[ARG_oft].u_obj != mp_const_none) {
         mp_obj_get_array_fixed_n(args[ARG_oft].u_obj, 2, &items);
@@ -781,44 +875,33 @@ static mp_obj_t lcd_display(size_t n_args, const mp_obj_t *pos_args, mp_map_t *k
     rw = MIN(rw, sw - x);
     rh = MIN(rh, sh - y);
 
-    // The first pixel's place on the upright canvas, and how far one step
-    // along a picture row and one row down move from there.
-    mp_int_t cx = x, cy = y, along = 1, down = SCR_W;
-    if (s_rotation == 2) {
-        cx = SCR_W - 1 - y;
-        cy = x;
-        along = SCR_W;
-        down = -1;
-    } else if (s_rotation == 0) {
-        cx = y;
-        cy = SCR_H - 1 - x;
-        along = -SCR_W;
-        down = 1;
-    }
+    // The box it covers on the upright canvas, in pixels, and for each of
+    // its columns and rows the place in the picture. On the side a column
+    // of the canvas is a row of the picture.
+    const bool side = !upright();
+    mp_int_t x0 = side ? (s_rotation == 2 ? UNITS_W - y - rh : y) : x;
+    mp_int_t y0 = side ? (s_rotation == 2 ? x : UNITS_H - x - rw) : y;
+    mp_int_t x1 = px(x0 + (side ? rh : rw)), y1 = px(y0 + (side ? rw : rh));
+    x0 = px(x0);
+    y0 = px(y0);
+    place_t *across = s_places, *down = s_places + SCR_W;
+    x1 = MIN(x1, SCR_W);
+    y1 = MIN(y1, SCR_H);
+    places(across, x1 - x0, side ? ry : rx, side ? rh : rw, s_rotation == 2);
+    places(down, y1 - y0, side ? rx : ry, side ? rw : rh, side && s_rotation == 0);
     lock();
-    for (mp_int_t j = 0; j < rh; j++) {
-        uint16_t *dst = s_pixels + cy * SCR_W + cx + j * down;
-        const size_t first = (size_t)(ry + j) * img->w + rx;
-        if (img->bpp == 2) {
-            const uint16_t *src = (const uint16_t *)img->px + first;
-            for (mp_int_t i = 0; i < rw; i++, dst += along) {
-                *dst = src[i];
-            }
-        } else {
-            const uint8_t *src = img->px + first;
-            for (mp_int_t i = 0; i < rw; i++, dst += along) {
-                uint16_t v = src[i];
-                *dst = ((v >> 3) << 11) | ((v >> 2) << 5) | (v >> 3);
-            }
+    for (mp_int_t cy = y0; cy < y1; cy++) {
+        if (cy < s_top || cy > s_bottom) {
+            continue;
+        }
+        const place_t *v = &down[cy - y0];
+        uint16_t *dst = s_pixels + cy * SCR_W + x0;
+        for (mp_int_t i = 0; i < x1 - x0; i++) {
+            const place_t *u = &across[i];
+            *dst++ = side ? picture_at(img, v, u) : picture_at(img, u, v);
         }
     }
-    if (upright()) {
-        changed(cx, cy, cx + rw - 1, cy + rh - 1);
-    } else if (s_rotation == 2) {
-        changed(cx - rh + 1, cy, cx, cy + rw - 1);
-    } else {
-        changed(cx, cy - rw + 1, cx + rh - 1, cy);
-    }
+    changed(x0, y0, x1 - 1, y1 - 1);
     unlock();
     return mp_const_none;
 }
@@ -830,10 +913,10 @@ static MP_DEFINE_CONST_FUN_OBJ_KW(lcd_display_obj, 1, lcd_display);
 static mp_obj_t lcd_get_pixel(mp_obj_t x_in, mp_obj_t y_in) {
     need_init();
     mp_int_t x = mp_obj_get_int(x_in), y = mp_obj_get_int(y_in);
-    if (x < 0 || y < 0 || x >= SCR_W || y >= SCR_H) {
+    if (x < 0 || y < 0 || px(x) >= SCR_W || px(y) >= SCR_H) {
         mp_raise_ValueError(MP_ERROR_TEXT("outside the screen"));
     }
-    return MP_OBJ_NEW_SMALL_INT(pixel_of(s_pixels[y * SCR_W + x]));
+    return MP_OBJ_NEW_SMALL_INT(pixel_of(s_pixels[px(y) * SCR_W + px(x)]));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(lcd_get_pixel_obj, lcd_get_pixel);
 
@@ -842,7 +925,9 @@ static mp_obj_t lcd_count_not(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
     need_init();
     mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
-    mp_int_t x1 = x0 + mp_obj_get_int(args[2]) - 1, y1 = y0 + mp_obj_get_int(args[3]) - 1;
+    mp_int_t x1 = px(x0 + mp_obj_get_int(args[2])) - 1, y1 = px(y0 + mp_obj_get_int(args[3])) - 1;
+    x0 = px(x0);
+    y0 = px(y0);
     uint16_t pixel = pixel_of(mp_obj_get_int(args[4]));
     mp_int_t count = 0;
     if (clip(&x0, &y0, &x1, &y1)) {
@@ -893,7 +978,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(lcd_stack_free_obj, lcd_stack_free);
 
 typedef struct {
     const lv_font_t *font;
-    int8_t cap;  // height of a capital letter, which text is centred on
+    int8_t cap;  // height of a capital letter in units, which text is centred on
 } look_font_t;
 
 static const look_font_t look_fonts[] = {
@@ -924,7 +1009,7 @@ typedef struct {
 
 // Copies text for one line: what glyph_for() turns into a space becomes
 // one, a mark becomes as many spaces as its icon needs, and the copy stops
-// where the buffer ends. Returns the width.
+// where the buffer ends. Returns the width, in pixels.
 static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, size_t size,
     look_mark_t *marks, size_t *mark_count) {
     const uint8_t *s = (const uint8_t *)text;
@@ -936,7 +1021,7 @@ static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, si
         mp_int_t times = 1;
         const krux_icon_t *icon = mark_icon(c);
         if (icon != NULL && space > 0) {
-            times = (icon->size + space - 1) / space;
+            times = (icon->pixels + space - 1) / space;
             c = ' ';
         }
         if (out != NULL) {
@@ -961,7 +1046,8 @@ static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, si
 
 // text_width(text, font)
 static mp_obj_t lcd_text_width(mp_obj_t text, mp_obj_t font) {
-    return mp_obj_new_int(look_line(mp_obj_str_get_str(text), look_font(font)->font, NULL, 0, NULL, NULL));
+    return mp_obj_new_int(units_of(
+        look_line(mp_obj_str_get_str(text), look_font(font)->font, NULL, 0, NULL, NULL)));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(lcd_text_width_obj, lcd_text_width);
 
@@ -969,7 +1055,7 @@ static MP_DEFINE_CONST_FUN_OBJ_2(lcd_text_width_obj, lcd_text_width);
 // letters centred on y, over whatever is there. Returns its width.
 static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
     need_init();
-    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t x = px(mp_obj_get_int(args[0])), y = px(mp_obj_get_int(args[1]));
     const look_font_t *f = look_font(args[4]);
     char line[192];
     look_mark_t marks[LOOK_MARKS];
@@ -979,7 +1065,7 @@ static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
         return mp_obj_new_int(0);
     }
     mp_int_t lh = lv_font_get_line_height(f->font);
-    mp_int_t top = y + (f->cap + 1) / 2 - (lh - f->font->base_line);
+    mp_int_t top = y + (px(f->cap) + 1) / 2 - (lh - f->font->base_line);
     lock();
     lv_layer_t layer;
     if (layer_begin(&layer, x, top, x + w + 1, top + lh - 1)) {
@@ -996,10 +1082,10 @@ static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
     }
     for (size_t i = 0; i < mark_count; i++) {
         const krux_icon_t *icon = marks[i].icon;
-        blend_icon(x + marks[i].x, y - icon->size / 2, icon, pixel_of(mp_obj_get_int(args[3])));
+        blend_icon(x + marks[i].x, y - icon->pixels / 2, icon, pixel_of(mp_obj_get_int(args[3])));
     }
     unlock();
-    return mp_obj_new_int(w);
+    return mp_obj_new_int(units_of(w));
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_text_obj, 5, 5, lcd_text);
 
@@ -1013,12 +1099,13 @@ static mp_obj_t lcd_box(size_t n_args, const mp_obj_t *args) {
     if (w <= 0 || h <= 0) {
         return mp_const_none;
     }
+    mp_int_t x0 = px(x), y0 = px(y), x1 = px(x + w) - 1, y1 = px(y + h) - 1;
     lock();
     lv_layer_t layer;
-    if (layer_begin(&layer, x, y, x + w - 1, y + h - 1)) {
+    if (layer_begin(&layer, x0, y0, x1, y1)) {
         lv_draw_rect_dsc_t dsc;
         lv_draw_rect_dsc_init(&dsc);
-        dsc.radius = radius;
+        dsc.radius = px(radius);
         dsc.bg_opa = LV_OPA_TRANSP;
         if (args[5] != mp_const_none) {
             dsc.bg_color = lv_color_of(mp_obj_get_int(args[5]));
@@ -1026,12 +1113,12 @@ static mp_obj_t lcd_box(size_t n_args, const mp_obj_t *args) {
         }
         if (n_args > 6 && args[6] != mp_const_none) {
             dsc.border_color = lv_color_of(mp_obj_get_int(args[6]));
-            dsc.border_width = 1;
+            dsc.border_width = THIN;
             dsc.border_opa = LV_OPA_COVER;
         }
-        lv_area_t area = {x, y, x + w - 1, y + h - 1};
+        lv_area_t area = {x0, y0, x1, y1};
         lv_draw_rect(&layer, &dsc, &area);
-        layer_end(&layer, x, y, x + w - 1, y + h - 1);
+        layer_end(&layer, x0, y0, x1, y1);
     }
     unlock();
     return mp_const_none;
@@ -1042,7 +1129,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_box_obj, 6, 7, lcd_box);
 // at x, y, over whatever is there.
 static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
     need_init();
-    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t x = px(mp_obj_get_int(args[0])), y = px(mp_obj_get_int(args[1]));
     mp_int_t size = n_args > 4 ? mp_obj_get_int(args[4]) : 17;
     const krux_icon_t *icon = find_icon(mp_obj_str_get_str(args[2]), size);
     if (icon == NULL) {
@@ -1062,8 +1149,8 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 5, lcd_icon);
 static mp_obj_t lcd_arc(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
     need_init();
-    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
-    mp_int_t radius = mp_obj_get_int(args[2]), width = mp_obj_get_int(args[3]);
+    mp_int_t x = px(mp_obj_get_int(args[0])), y = px(mp_obj_get_int(args[1]));
+    mp_int_t radius = px(mp_obj_get_int(args[2])), width = px(mp_obj_get_int(args[3]));
     mp_int_t start = mp_obj_get_int(args[4]), end = mp_obj_get_int(args[5]);
     if (radius <= 0 || width <= 0 || end <= start) {
         return mp_const_none;
@@ -1119,7 +1206,7 @@ static const krux_shape_t *find_shape(mp_obj_t name) {
 static mp_obj_t lcd_gather(size_t n_args, const mp_obj_t *args) {
     (void)n_args;
     need_init();
-    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t x = px(mp_obj_get_int(args[0])), y = px(mp_obj_get_int(args[1]));
     const krux_shape_t *shape = find_shape(args[2]);
     mp_int_t moment = mp_obj_get_int(args[3]);
     mp_buffer_info_t number;
@@ -1128,11 +1215,11 @@ static mp_obj_t lcd_gather(size_t n_args, const mp_obj_t *args) {
     for (int i = 0; i < 3; i++) {
         colors[i] = pixel_of(mp_obj_get_int(args[5 + i]));
     }
-    mp_int_t end = shape->size + KRUX_GATHER_AROUND - 1;
+    mp_int_t end = shape->size + KRUX_GATHER_AROUND_PX - 1;
     lock();
     krux_gather_draw(s_pixels, SCR_W, s_top, s_bottom, shape, x, y, moment, number.buf, number.len,
         colors[0], colors[1], colors[2]);
-    changed(x - KRUX_GATHER_AROUND, y - KRUX_GATHER_AROUND, x + end, y + end);
+    changed(x - KRUX_GATHER_AROUND_PX, y - KRUX_GATHER_AROUND_PX, x + end, y + end);
     unlock();
     return mp_const_none;
 }
@@ -1140,7 +1227,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_gather_obj, 8, 8, lcd_gather);
 
 // gather_size(name): how wide and high one of those shapes is.
 static mp_obj_t lcd_gather_size(mp_obj_t name) {
-    return MP_OBJ_NEW_SMALL_INT(find_shape(name)->size);
+    return MP_OBJ_NEW_SMALL_INT(units_of(find_shape(name)->size));
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(lcd_gather_size_obj, lcd_gather_size);
 
@@ -1168,10 +1255,19 @@ static mp_obj_t lcd_place(size_t n_args, const mp_obj_t *args) {
     }
     mp_int_t fx = v[0], fy = v[1], fw = v[2], fh = v[3];
     mp_int_t x = v[4], y = v[5], w = v[6], h = v[7];
-    if (fx < 0 || fy < 0 || fw <= 0 || fh <= 0 || fw > SCR_W - fx || fh > SCR_H - fy
+    if (fx < 0 || fy < 0 || fw <= 0 || fh <= 0 || fw > UNITS_W - fx || fh > UNITS_H - fy
         || w <= 0 || h <= 0 || w > fw || h > fh) {
         mp_raise_ValueError(MP_ERROR_TEXT("bad box"));
     }
+    // from here on in pixels
+    fw = MIN(px(fx + fw), SCR_W) - px(fx);
+    fh = MIN(px(fy + fh), SCR_H) - px(fy);
+    w = px(x + w) - px(x);
+    h = px(y + h) - px(y);
+    fx = px(fx);
+    fy = px(fy);
+    x = px(x);
+    y = px(y);
     mp_int_t x0 = x, y0 = y, x1 = x + w - 1, y1 = y + h - 1;
     lock();
     const uint16_t *kept = motion_kept();
@@ -1180,9 +1276,9 @@ static mp_obj_t lcd_place(size_t n_args, const mp_obj_t *args) {
         for (mp_int_t py = y0; py <= y1; py++) {
             uint32_t top = (uint32_t)(py - y) * fh * 256 / h;
             uint32_t bottom = (uint32_t)(py - y + 1) * fh * 256 / h;
-            for (mp_int_t px = x0; px <= x1; px++) {
-                uint32_t left = (uint32_t)(px - x) * fw * 256 / w;
-                uint32_t right = (uint32_t)(px - x + 1) * fw * 256 / w;
+            for (mp_int_t at = x0; at <= x1; at++) {
+                uint32_t left = (uint32_t)(at - x) * fw * 256 / w;
+                uint32_t right = (uint32_t)(at - x + 1) * fw * 256 / w;
                 uint64_t r = 0, g = 0, b = 0, all = 0;
                 for (uint32_t sy = top / 256; sy * 256 < bottom; sy++) {
                     uint32_t tall = MIN(bottom, (sy + 1) * 256) - MAX(top, sy * 256);
@@ -1196,7 +1292,7 @@ static mp_obj_t lcd_place(size_t n_args, const mp_obj_t *args) {
                         all += much;
                     }
                 }
-                s_pixels[py * SCR_W + px] = (uint16_t)(((r + all / 2) / all << 11)
+                s_pixels[py * SCR_W + at] = (uint16_t)(((r + all / 2) / all << 11)
                     | ((g + all / 2) / all << 5) | (b + all / 2) / all);
             }
         }
@@ -1217,7 +1313,8 @@ static mp_obj_t lcd_light(size_t n_args, const mp_obj_t *args) {
     }
     lv_color_t color = lv_color_of(mp_obj_get_int(args[5]));
     lock();
-    motion_light(v[0], v[1], v[2], v[3], v[4], color);
+    motion_light(px(v[0]), px(v[1]), px(v[0] + v[2]) - px(v[0]), px(v[1] + v[3]) - px(v[1]), px(v[4]),
+        color);
     unlock();
     return mp_const_none;
 }
@@ -1249,18 +1346,18 @@ static MP_DEFINE_CONST_FUN_OBJ_0(lcd_show_obj, lcd_show);
 // window(top, bottom): only rows top to bottom - 1 are drawn on, for a list
 // that scrolls under what is above and below it. window() is all of them.
 static mp_obj_t lcd_window(size_t n_args, const mp_obj_t *args) {
-    mp_int_t top = 0, bottom = SCR_H;
+    mp_int_t top = 0, bottom = UNITS_H;
     if (n_args == 2) {
         top = mp_obj_get_int(args[0]);
         bottom = mp_obj_get_int(args[1]);
-        if (top < 0 || bottom > SCR_H || top >= bottom) {
+        if (top < 0 || bottom > UNITS_H || top >= bottom) {
             mp_raise_ValueError(MP_ERROR_TEXT("not on the screen"));
         }
     } else if (n_args == 1) {
         mp_raise_TypeError(MP_ERROR_TEXT("top and bottom, or neither"));
     }
-    s_top = top;
-    s_bottom = bottom - 1;
+    s_top = px(top);
+    s_bottom = MIN(px(bottom), SCR_H) - 1;
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_window_obj, 0, 2, lcd_window);

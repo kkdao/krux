@@ -2,7 +2,7 @@
 """Draws the two shapes that bits gather into: the fingerprint when a wallet
 is loaded, and the tick when something was signed.
 
-Writes out/krux_shapes.c. For each pixel it holds how much of it the shape
+Writes out/krux_shapes_<width>.c for each width a screen can have. For each pixel it holds how much of it the shape
 covers and at what moment, 0 to 255, the shape gets there, and then the
 points the bits fly to, in the order they arrive.
 
@@ -92,7 +92,9 @@ def tick():
     yield line, 0.5 + 0.5 * length_along(line)
 
 
-# name, how wide it is drawn, the width of its lines on a drawing 100 wide,
+WIDTHS = (320, 480)
+
+# name, how wide it is drawn on a screen 320 wide, the width of its lines on a drawing 100 wide,
 # and how many bits fly into it
 SHAPES = (
     ("fingerprint", fingerprint, 132, 2.7, 260),
@@ -126,10 +128,12 @@ def landings(cover, when, count):
     return [(xs[i], ys[i], when[ys[i], xs[i]]) for i in picked]
 
 
-def main():
+def write(width):
     out = ["// Made by gen_shapes.py. Not edited by hand.", '#include "krux_shapes.h"']
     table = []
     for name, lines, size, line_width, count in SHAPES:
+        size = size * width // 320
+        assert size < 256, name
         cover, when = pixels(lines(), size, line_width)
         for part, data in (("cover", cover), ("when", when)):
             out += ["", "static const uint8_t %s_%s[] = {" % (name, part)]
@@ -143,7 +147,12 @@ def main():
             % (name, size, count, name, name, name)
         )
     out += ["", "const krux_shape_t krux_shapes[] = {", *table, "};"]
-    (HERE / "out" / "krux_shapes.c").write_text("\n".join(out) + "\n")
+    (HERE / "out" / ("krux_shapes_%d.c" % width)).write_text("\n".join(out) + "\n")
+
+
+def main():
+    for width in WIDTHS:
+        write(width)
     (HERE / "out" / "krux_shapes.h").write_text(
         "// Made by gen_shapes.py. Not edited by hand.\n"
         "#pragma once\n"

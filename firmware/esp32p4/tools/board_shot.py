@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs a Python file on a board, then reads back what the screen module
-has drawn and saves it as a picture. For a 320 by 480 screen.
+has drawn and saves it as a picture, 320 wide: on a larger screen it is one
+pixel for each unit Krux lays its pages out in.
 
     uv run --no-project --with pyserial --with pillow python \\
         firmware/esp32p4/tools/board_shot.py PORT FILE OUT.png [TIMEOUT]
@@ -18,7 +19,7 @@ import zlib
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
-W, H = 320, 480
+W = 320
 
 ON_BOARD = r'''
 _shots = [0]
@@ -32,7 +33,7 @@ def shot():
     out = io.BytesIO()
     row = bytearray(%d * 2)
     with deflate.DeflateIO(out, deflate.RAW, 10) as d:
-        for y in range(%d):
+        for y in range(lcd.height()):
             for x in range(%d):
                 p = lcd.get_pixel(x, y)
                 row[2 * x] = p & 0xFF
@@ -45,7 +46,7 @@ def shot():
         print(binascii.b2a_base64(data[i:i + 57]).decode().strip())
         feed()
     print("ENDSHOT")
-''' % (W, H, W)
+''' % (W, W)
 
 
 def main():
@@ -71,6 +72,7 @@ def main():
                 break
             packed += base64.b64decode(part)
         raw = zlib.decompress(packed, wbits=-10)
+        H = len(raw) // (2 * W)
         image = Image.new("RGB", (W, H))
         pixels = image.load()
         for i in range(W * H):

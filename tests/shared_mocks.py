@@ -462,6 +462,25 @@ def board_p4_ws35():
     )
 
 
+def board_p4_guition43():
+    return mock.MagicMock(
+        config={
+            "type": "p4_guition43",
+            "lcd": {"height": 320, "width": 534, "invert": 0, "lcd_type": 0},
+            "board_info": {},
+            "krux": {
+                "pins": {"I2C_SDA": 7, "I2C_SCL": 8},
+                "display": {
+                    "touch": True,
+                    "font": [12, 24],
+                    "font_wide": [24, 24],
+                    "panel_width": 480,
+                },
+            },
+        }
+    )
+
+
 def board_amigo():
     return mock.MagicMock(
         config={

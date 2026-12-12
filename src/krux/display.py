@@ -546,11 +546,22 @@ class Display:
         width=0,
         dark_color=QR_DARK_COLOR,
         light_color=QR_LIGHT_COLOR,
+        on_grid=False,
     ):
-        """Draws a QR code on the screen"""
+        """Draws a QR code on the screen. on_grid is for the P4 boards: the
+        code is drawn where Python's own sums say its modules are, and not
+        as large as the screen's pixels allow."""
         width = self.width() if width == 0 else width
+        args = (True,) if on_grid else ()
         lcd.draw_qr_code_binary(
-            offset_x, offset_y, qr_code, width, dark_color, light_color, light_color
+            offset_x,
+            offset_y,
+            qr_code,
+            width,
+            dark_color,
+            light_color,
+            light_color,
+            *args,
         )
 
     def set_board_backlight(self, level):

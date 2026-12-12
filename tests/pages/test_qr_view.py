@@ -468,3 +468,23 @@ def save_qr_image_menu_pbm(amigo, mocker):
     mock_save_bmp_image.assert_called_once_with(
         TEST_TITLE.replace(" ", "_")[:10]
     )  # 10 is the max length for a suggested filename
+
+
+def test_p4_grid_and_qr_code_share_one_grid(mocker, p4_guition43):
+    from krux.pages.qr_view import (
+        SeedQRView,
+        STANDARD_MODE,
+        LINE_MODE,
+        REGION_MODE,
+        TRANSCRIBE_MODE,
+    )
+
+    ctx = mocker.MagicMock()
+    ctx.display.width.return_value = 320
+    ctx.display.height.return_value = 534
+    view = SeedQRView(ctx, data="0" * 48, title="t")
+    for mode in (STANDARD_MODE, LINE_MODE, REGION_MODE, TRANSCRIBE_MODE):
+        ctx.display.draw_qr_code.reset_mock()
+        view.draw_grided_qr(mode)
+        kwargs = ctx.display.draw_qr_code.call_args.kwargs
+        assert kwargs.get("on_grid", False) == (mode != STANDARD_MODE)

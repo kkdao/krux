@@ -146,6 +146,7 @@ class SeedQRView(Page):
     def draw_grided_qr(self, mode):
         """Draws grided QR"""
         self.ctx.display.clear()
+        on_grid = {"on_grid": True} if kboard.is_p4 else {}
         grid_size = (
             self.ctx.display.width() // M5STICKV_WIDTH if not kboard.is_m5stickv else 1
         )
@@ -159,7 +160,9 @@ class SeedQRView(Page):
             else:
                 self.ctx.display.draw_qr_code(self.code)
         elif mode == LINE_MODE:
-            self.ctx.display.draw_qr_code(self.code, light_color=theme.disabled_color)
+            self.ctx.display.draw_qr_code(
+                self.code, light_color=theme.disabled_color, **on_grid
+            )
             self.highlight_qr_region(
                 self.code, region=(0, self.lr_index, self.qr_size, 1)
             )
@@ -232,7 +235,9 @@ class SeedQRView(Page):
             max_columns = min(
                 self.region_size, self.qr_size - (column * self.region_size)
             )
-            self.ctx.display.draw_qr_code(self.code, light_color=theme.disabled_color)
+            self.ctx.display.draw_qr_code(
+                self.code, light_color=theme.disabled_color, **on_grid
+            )
             self.highlight_qr_region(
                 self.code,
                 region=(
@@ -266,7 +271,7 @@ class SeedQRView(Page):
                 )
             self._region_legend(row, column)
         else:  #  TRANSCRIBE_MODE
-            self.ctx.display.draw_qr_code(self.code, light_color=WHITE)
+            self.ctx.display.draw_qr_code(self.code, light_color=WHITE, **on_grid)
             for i in range(self.qr_size + 1):
                 self.ctx.display.fill_rectangle(
                     grid_offset,

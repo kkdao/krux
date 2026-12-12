@@ -6,11 +6,14 @@
 
 #include <stdint.h>
 
+#include "krux_board.h"
 #include "krux_shapes.h"
 
 // How far around the shape bits are drawn. All of it is drawn again each
-// time, so what else is shown there has to be drawn after it.
+// time, so what else is shown there has to be drawn after it. In layout
+// units here, as lcd counts, and in pixels for this file.
 #define KRUX_GATHER_AROUND 72
+#define KRUX_GATHER_AROUND_PX KRUX_PX(KRUX_GATHER_AROUND)
 
 // The moments it goes through: the shape is complete at WHOLE, then a light
 // runs over it once, until END.

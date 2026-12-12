@@ -9,16 +9,25 @@
 #define FLIGHT 100  // how long one bit is on its way
 #define FRONT 12    // how soft the edge of what is there already is
 #define GLOW (KRUX_GATHER_WHOLE - FLIGHT - 255)  // how long it glows
-#define SHEEN 34    // half the width of the light that runs over it
+#define SHEEN KRUX_PX(34)  // half the width of the light that runs over it
 #define TURN 1.5f   // how far around a bit comes, in radians
 
+// 0 and 1, a row to a byte, the left pixel in the highest bit used
+#if KRUX_SCREEN_W >= 480
+#define DIGIT_W 6
+#define DIGIT_H 9
+static const uint8_t digits[2][DIGIT_H] = {
+    {0x1e, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x1e},
+    {0x0c, 0x1c, 0x3c, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c, 0x3f},
+};
+#else
 #define DIGIT_W 4
 #define DIGIT_H 6
-// 0 and 1, a row to a byte, the left pixel in bit 3
 static const uint8_t digits[2][DIGIT_H] = {
     {0x6, 0x9, 0x9, 0x9, 0x9, 0x6},
     {0x2, 0x6, 0x2, 0x2, 0x2, 0x7},
 };
+#endif
 
 static uint16_t mix(uint16_t from, uint16_t to, int part) {
     int rest = 255 - part;
@@ -40,10 +49,10 @@ void krux_gather_draw(uint16_t *pixels, int width, int top, int bottom,
     const krux_shape_t *shape, int x, int y, int moment, const uint8_t *number, int number_size,
     uint16_t bg, uint16_t ink, uint16_t glow) {
     const int size = shape->size;
-    const int x0 = x - KRUX_GATHER_AROUND > 0 ? x - KRUX_GATHER_AROUND : 0;
-    const int x1 = x + size + KRUX_GATHER_AROUND < width ? x + size + KRUX_GATHER_AROUND : width;
-    const int y0 = y - KRUX_GATHER_AROUND > top ? y - KRUX_GATHER_AROUND : top;
-    const int y1 = y + size + KRUX_GATHER_AROUND <= bottom ? y + size + KRUX_GATHER_AROUND : bottom + 1;
+    const int x0 = x - KRUX_GATHER_AROUND_PX > 0 ? x - KRUX_GATHER_AROUND_PX : 0;
+    const int x1 = x + size + KRUX_GATHER_AROUND_PX < width ? x + size + KRUX_GATHER_AROUND_PX : width;
+    const int y0 = y - KRUX_GATHER_AROUND_PX > top ? y - KRUX_GATHER_AROUND_PX : top;
+    const int y1 = y + size + KRUX_GATHER_AROUND_PX <= bottom ? y + size + KRUX_GATHER_AROUND_PX : bottom + 1;
     // the light goes from the top left corner to the bottom right one
     const int sheen = (moment - KRUX_GATHER_WHOLE) * (2 * size + 2 * SHEEN)
         / (KRUX_GATHER_END - KRUX_GATHER_WHOLE) - SHEEN;
@@ -91,7 +100,7 @@ void krux_gather_draw(uint16_t *pixels, int width, int top, int bottom,
         const float in = part * part * (1.6f - 0.6f * part);
         const float out = 1.0f - in;
         const float angle = (chance & 0xffff) * (6.2831853f / 65536);
-        const float far = middle + 18 + (chance >> 16) % (KRUX_GATHER_AROUND - 24);
+        const float far = middle + KRUX_PX(18) + (chance >> 16) % (KRUX_GATHER_AROUND_PX - KRUX_PX(24));
         const float from_x = far * cosf(angle), from_y = far * sinf(angle);
         const float at_x = from_x * out + (place[0] - middle) * in;
         const float at_y = from_y * out + (place[1] - middle) * in;

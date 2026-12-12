@@ -19,9 +19,46 @@
 #define KRUX_SCREEN_H 480
 // The camera sensor, an OV5647, by the number in its own ID registers.
 #define KRUX_CAMERA_ID 0x5647
+#elif defined(KRUX_BOARD_GUITION43)
+#define KRUX_BOARD_NAME "Guition JC4880P443C"
+#define KRUX_SCREEN_W 480
+#define KRUX_SCREEN_H 800
+// An OV02C10, whose picture arrives mirrored.
+#define KRUX_CAMERA_ID 0x5602
+#define KRUX_CAMERA_MIRRORED 1
+// It sets neither its exposure nor its white balance by itself.
+#define KRUX_CAMERA_NEEDS_LIGHT 1
+#elif defined(KRUX_BOARD_WS43)
+#define KRUX_BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3"
+#define KRUX_SCREEN_W 480
+#define KRUX_SCREEN_H 800
+#define KRUX_CAMERA_ID 0x5647
 #else
 #error "no KRUX_BOARD_* chosen"
 #endif
+
+#ifndef KRUX_CAMERA_MIRRORED
+#define KRUX_CAMERA_MIRRORED 0
+#endif
+#ifndef KRUX_CAMERA_NEEDS_LIGHT
+#define KRUX_CAMERA_NEEDS_LIGHT 0
+#endif
+
+// Krux lays its pages out on a screen 320 wide, on every board. A board
+// with more pixels shows the same page larger, by this much, with its own
+// fonts and icons so that nothing is blown up.
+#if KRUX_SCREEN_W == 320
+#define KRUX_SCALE_NUM 1
+#define KRUX_SCALE_DEN 1
+#elif KRUX_SCREEN_W == 480
+#define KRUX_SCALE_NUM 3
+#define KRUX_SCALE_DEN 2
+#else
+#error "no scale for this screen"
+#endif
+
+// A whole number of layout units, 0 or more, in pixels of the panel.
+#define KRUX_PX(v) ((v) * KRUX_SCALE_NUM / KRUX_SCALE_DEN)
 
 // Holds the Wi-Fi and Bluetooth chip in reset. Called before any Python
 // runs, and latched so it survives a soft reset.
@@ -38,7 +75,7 @@ void krux_board_backlight_level(int pct);
 // Starts the panel and LVGL, and returns LVGL's display for it.
 lv_display_t *krux_board_display_start(void);
 
-// The one door to an SPI panel. x2 and y2 are exclusive. `px` is RGB565 in
+// The one door to an SPI panel, on the 3.5 only. x2 and y2 are exclusive. `px` is RGB565 in
 // the panel's byte order. With `cam` set the call returns when the pixels
 // are on the glass.
 bool krux_board_blit(int x1, int y1, int x2, int y2, const void *px, bool cam);

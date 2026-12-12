@@ -11,3 +11,6 @@ set(MICROPY_FROZEN_MANIFEST ${MICROPY_BOARD_DIR}/manifest.py)
 
 # Which file under components/krux_board drives this board.
 set(KRUX_BOARD WS35)
+set(KRUX_BOARD_FILE board_ws35.c)
+# The fonts and icons for its width.
+set(KRUX_WIDTH 320)
