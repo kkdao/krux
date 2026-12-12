@@ -13,7 +13,14 @@
 #define TURN 1.5f   // how far around a bit comes, in radians
 
 // 0 and 1, a row to a byte, the left pixel in the highest bit used
-#if KRUX_SCREEN_W >= 480
+#if KRUX_SCREEN_W >= 720
+#define DIGIT_W 8
+#define DIGIT_H 13
+static const uint8_t digits[2][DIGIT_H] = {
+    {0x3c, 0x7e, 0xe7, 0xc3, 0xc3, 0xc3, 0xc3, 0xc3, 0xc3, 0xc3, 0xe7, 0x7e, 0x3c},
+    {0x18, 0x38, 0x78, 0x78, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x7e, 0x7e},
+};
+#elif KRUX_SCREEN_W >= 480
 #define DIGIT_W 6
 #define DIGIT_H 9
 static const uint8_t digits[2][DIGIT_H] = {
@@ -89,7 +96,7 @@ void krux_gather_draw(uint16_t *pixels, int width, int top, int bottom,
     }
     const float middle = size / 2.0f;
     for (int i = 0; i < shape->bit_count; i++) {
-        const uint8_t *place = shape->bits[i];
+        const uint16_t *place = shape->bits[i];
         const int flown = moment - place[2];
         if (flown <= 0 || flown >= FLIGHT) {
             continue;

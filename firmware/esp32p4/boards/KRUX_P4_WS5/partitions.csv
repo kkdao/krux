@@ -1,0 +1,8 @@
+# The Waveshare ESP32-P4-WIFI6-Touch-LCD-5. Its flash chip has 32 MB, the
+# image uses the first 16 like on the other boards.
+# The bootloader is at 0x2000 and this table at 0x8000.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+factory,  app,  factory, 0x10000,  0x5F0000,
+vfs,      data, fat,     0x600000, 0xA00000,

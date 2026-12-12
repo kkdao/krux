@@ -92,7 +92,7 @@ def tick():
     yield line, 0.5 + 0.5 * length_along(line)
 
 
-WIDTHS = (320, 480)
+WIDTHS = (320, 480, 720)
 
 # name, how wide it is drawn on a screen 320 wide, the width of its lines on a drawing 100 wide,
 # and how many bits fly into it
@@ -133,13 +133,12 @@ def write(width):
     table = []
     for name, lines, size, line_width, count in SHAPES:
         size = size * width // 320
-        assert size < 256, name
         cover, when = pixels(lines(), size, line_width)
         for part, data in (("cover", cover), ("when", when)):
             out += ["", "static const uint8_t %s_%s[] = {" % (name, part)]
             out += ["    " + "".join("%d," % v for v in row) for row in data]
             out.append("};")
-        out += ["", "static const uint8_t %s_bits[][3] = {" % name]
+        out += ["", "static const uint16_t %s_bits[][3] = {" % name]
         out += ["    {%d, %d, %d}," % point for point in landings(cover, when, count)]
         out.append("};")
         table.append(
@@ -161,11 +160,11 @@ def main():
         "// moment it gets there, and where its bits land, as x, y, moment.\n"
         "typedef struct {\n"
         "    const char *name;\n"
-        "    uint8_t size;\n"
+        "    uint16_t size;\n"
         "    uint16_t bit_count;\n"
         "    const uint8_t *cover;\n"
         "    const uint8_t *when;\n"
-        "    const uint8_t (*bits)[3];\n"
+        "    const uint16_t (*bits)[3];\n"
         "} krux_shape_t;\n\n"
         "#define KRUX_SHAPE_COUNT %d\n"
         "extern const krux_shape_t krux_shapes[];\n" % len(SHAPES)

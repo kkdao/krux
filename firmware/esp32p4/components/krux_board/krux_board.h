@@ -33,6 +33,11 @@
 #define KRUX_SCREEN_W 480
 #define KRUX_SCREEN_H 800
 #define KRUX_CAMERA_ID 0x5647
+#elif defined(KRUX_BOARD_WS5)
+#define KRUX_BOARD_NAME "Waveshare ESP32-P4-WIFI6-Touch-LCD-5"
+#define KRUX_SCREEN_W 720
+#define KRUX_SCREEN_H 1280
+#define KRUX_CAMERA_ID 0x5647
 #else
 #error "no KRUX_BOARD_* chosen"
 #endif
@@ -53,6 +58,9 @@
 #elif KRUX_SCREEN_W == 480
 #define KRUX_SCALE_NUM 3
 #define KRUX_SCALE_DEN 2
+#elif KRUX_SCREEN_W == 720
+#define KRUX_SCALE_NUM 9
+#define KRUX_SCALE_DEN 4
 #else
 #error "no scale for this screen"
 #endif

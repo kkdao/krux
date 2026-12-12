@@ -6,11 +6,11 @@
 // moment it gets there, and where its bits land, as x, y, moment.
 typedef struct {
     const char *name;
-    uint8_t size;
+    uint16_t size;
     uint16_t bit_count;
     const uint8_t *cover;
     const uint8_t *when;
-    const uint8_t (*bits)[3];
+    const uint16_t (*bits)[3];
 } krux_shape_t;
 
 #define KRUX_SHAPE_COUNT 2

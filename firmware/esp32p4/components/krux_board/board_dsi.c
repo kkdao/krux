@@ -1,9 +1,10 @@
-// The two 4.3 inch boards, the Guition JC4880P443C and the Waveshare
-// ESP32-P4-WIFI6-Touch-LCD-4.3: the same 480x800 glass with an ST7701 over
-// MIPI-DSI and a GT911 touch chip, on different pins and tuned differently.
+// The boards with a MIPI-DSI panel and a GT911 touch chip. Two have the same
+// 480x800 glass with an ST7701, on different pins and tuned differently: the
+// Guition JC4880P443C and the Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3. The
+// Waveshare ESP32-P4-WIFI6-Touch-LCD-5 has a 720x1280 glass with an HX8394.
 //
 // From kiss-signer's main/board_guition.c and main/board_ws43.c (MIT) at
-// 38028871. Changed here: the screen stays in the glass's own direction,
+// 38028871, and main/board_ws5.c at 6f26f3b6. Changed here: the screen stays in the glass's own direction,
 // portrait, where kiss-signer turns it in software, so a flush goes out as
 // LVGL drew it, and that app's camera, scan and upside down code is gone.
 //
@@ -21,7 +22,11 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
+#if defined(KRUX_BOARD_WS5)
+#include "esp_lcd_hx8394.h"
+#else
 #include "esp_lcd_st7701.h"
+#endif
 #include "esp_ldo_regulator.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -34,7 +39,6 @@
 static const char *TAG = "krux";
 
 #define DSI_LANES             2
-#define DSI_LANE_BITRATE_MBPS 500
 #define DSI_PHY_LDO_CHAN      3
 #define DSI_PHY_LDO_MV        2500
 
@@ -43,7 +47,11 @@ static const char *TAG = "krux";
 #define LCD_BL_GPIO      23
 #define LCD_BL_PWM_FREQ  20000
 #define LCD_BL_INVERTED  0
+#define DSI_LANE_BITRATE_MBPS 500
 #define DPI_CLOCK_MHZ    34
+#define HSYNC_PULSE      12
+#define HSYNC_BACK       42
+#define HSYNC_FRONT      42
 #define VSYNC_PULSE      2
 #define VSYNC_BACK       8
 #define VSYNC_FRONT      166
@@ -100,7 +108,11 @@ static const st7701_lcd_init_cmd_t s_init[] = {
 // The backlight sits behind a part that turns the signal round, so it is
 // turned round once more and a duty still means how bright.
 #define LCD_BL_INVERTED  1
+#define DSI_LANE_BITRATE_MBPS 500
 #define DPI_CLOCK_MHZ    30
+#define HSYNC_PULSE      12
+#define HSYNC_BACK       42
+#define HSYNC_FRONT      42
 #define VSYNC_PULSE      8
 #define VSYNC_BACK       2
 #define VSYNC_FRONT      60
@@ -150,8 +162,31 @@ static const st7701_lcd_init_cmd_t s_init[] = {
     {0x29, (uint8_t[]){0x00}, 0, 0},
 };
 
+#elif defined(KRUX_BOARD_WS5)
+#define LCD_RST_GPIO     27
+// this panel is in reset while the line is high
+#define LCD_RST_HIGH     1
+#define LCD_BL_GPIO      26
+#define LCD_BL_PWM_FREQ  5000
+#define LCD_BL_INVERTED  0
+#define DSI_LANE_BITRATE_MBPS 700
+#define DPI_CLOCK_MHZ    58
+#define HSYNC_PULSE      20
+#define HSYNC_BACK       20
+#define HSYNC_FRONT      40
+#define VSYNC_PULSE      4
+#define VSYNC_BACK       10
+#define VSYNC_FRONT      24
+// Neither of the touch chip's reset and interrupt lines reaches the P4.
+#define TOUCH_RST_GPIO   GPIO_NUM_NC
+// The chip that feeds the panel sits on the I2C bus. Waveshare's own driver
+// sends it these four pairs before it starts the panel, with a pause before
+// the last one. Their code does not name the part.
+#define PANEL_POWER_ADDR 0x45
+static const uint8_t s_panel_power[4][2] = {{0x95, 0x11}, {0x95, 0x17}, {0x96, 0x00}, {0x96, 0xFF}};
+
 #else
-#error "board_st7701.c does not know this board"
+#error "board_dsi.c does not know this board"
 #endif
 
 // The clock the DSI part starts from. ESP-IDF's default is one that chips
@@ -160,6 +195,10 @@ static const st7701_lcd_init_cmd_t s_init[] = {
 #define DSI_PHY_CLK 0
 #else
 #define DSI_PHY_CLK MIPI_DSI_PHY_CLK_SRC_DEFAULT
+#endif
+
+#ifndef LCD_RST_HIGH
+#define LCD_RST_HIGH 0
 #endif
 
 static esp_lcd_panel_io_handle_t s_io;
@@ -275,7 +314,40 @@ static void lv_tick_cb(void *a) {
     lv_tick_inc(2);
 }
 
+#ifdef PANEL_POWER_ADDR
+// Not every board may carry this chip, so one that does not answer is only
+// written to the log.
+static void panel_power_on(void) {
+    i2c_master_bus_handle_t bus = krux_board_i2c_bus();
+    if (!bus || i2c_master_probe(bus, PANEL_POWER_ADDR, 100) != ESP_OK) {
+        ESP_LOGW(TAG, "panel power chip: no answer");
+        return;
+    }
+    const i2c_device_config_t cfg = {.dev_addr_length = I2C_ADDR_BIT_LEN_7,
+                                     .device_address = PANEL_POWER_ADDR,
+                                     .scl_speed_hz = 100000};
+    i2c_master_dev_handle_t dev;
+    if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) {
+        ESP_LOGW(TAG, "panel power chip: not added");
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (i == 3) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        if (i2c_master_transmit(dev, s_panel_power[i], 2, 50) != ESP_OK) {
+            ESP_LOGW(TAG, "panel power chip: write %d refused", i);
+        }
+    }
+    i2c_master_bus_rm_device(dev);
+    vTaskDelay(pdMS_TO_TICKS(100));
+}
+#endif
+
 lv_display_t *krux_board_display_start(void) {
+#ifdef PANEL_POWER_ADDR
+    panel_power_on();
+#endif
     esp_ldo_channel_handle_t ldo = NULL;
     esp_ldo_channel_config_t ldo_cfg = {.chan_id = DSI_PHY_LDO_CHAN,
                                         .voltage_mv = DSI_PHY_LDO_MV};
@@ -294,18 +366,30 @@ lv_display_t *krux_board_display_start(void) {
         .virtual_channel = 0, .in_color_format = LCD_COLOR_FMT_RGB565,
         .out_color_format = LCD_COLOR_FMT_RGB565, .num_fbs = 1,
         .video_timing = {.h_size = KRUX_SCREEN_W, .v_size = KRUX_SCREEN_H,
-                         .hsync_pulse_width = 12, .hsync_back_porch = 42,
-                         .hsync_front_porch = 42, .vsync_pulse_width = VSYNC_PULSE,
+                         .hsync_pulse_width = HSYNC_PULSE, .hsync_back_porch = HSYNC_BACK,
+                         .hsync_front_porch = HSYNC_FRONT, .vsync_pulse_width = VSYNC_PULSE,
                          .vsync_back_porch = VSYNC_BACK, .vsync_front_porch = VSYNC_FRONT}};
+#if defined(KRUX_BOARD_WS5)
+    // the driver's own start up table is Waveshare's for this glass
+    hx8394_vendor_config_t vendor = {
+        .mipi_config = {.dsi_bus = dsi, .dpi_config = &dpi_cfg, .lane_num = DSI_LANES}};
+#else
     st7701_vendor_config_t vendor = {
         .mipi_config = {.dsi_bus = dsi, .dpi_config = &dpi_cfg},
         .init_cmds = s_init,
         .init_cmds_size = sizeof(s_init) / sizeof(s_init[0]),
         .flags.use_mipi_interface = 1};
+#endif
     esp_lcd_panel_dev_config_t panel_cfg = {.reset_gpio_num = LCD_RST_GPIO,
                                             .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
-                                            .bits_per_pixel = 16, .vendor_config = &vendor};
+                                            .bits_per_pixel = 16,
+                                            .flags.reset_active_high = LCD_RST_HIGH,
+                                            .vendor_config = &vendor};
+#if defined(KRUX_BOARD_WS5)
+    ESP_ERROR_CHECK(esp_lcd_new_panel_hx8394(s_io, &panel_cfg, &s_panel));
+#else
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7701(s_io, &panel_cfg, &s_panel));
+#endif
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
@@ -328,7 +412,7 @@ lv_display_t *krux_board_display_start(void) {
         abort();
     }
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-    // One partial buffer of 32 lines, about 30 KB. LVGL draws fastest into
+    // One partial buffer of 32 lines, 30 KB, or 45 on the 5 inch. LVGL draws fastest into
     // internal memory, and a second one would gain nothing, as the copy into
     // the framebuffer is done by the same core before a flush returns.
     const size_t bufsz = (size_t)KRUX_SCREEN_W * 32 * 2;

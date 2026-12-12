@@ -19,7 +19,7 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 SIZES = (14, 17, 20, 22)  # on a screen 320 wide
-WIDTHS = (320, 480)
+WIDTHS = (320, 480, 720)
 # The look draws the icons with a thinner line than their files carry.
 STROKE = "1.75"
 

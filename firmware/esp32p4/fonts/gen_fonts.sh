@@ -1,6 +1,6 @@
 #!/bin/bash
-# Turns the font files under vendor/ into LVGL fonts under out/320 and
-# out/480, one folder for each width a screen can have, with LVGL's own
+# Turns the font files under vendor/ into LVGL fonts under out/320, out/480
+# and out/720, one folder for each width a screen can have, with LVGL's own
 # converter, and checks them. A font has the same name in each folder, that
 # of its size on a screen 320 wide.
 #
@@ -53,7 +53,7 @@ prop() {
 # data is the font of fingerprints, paths and the like in the new look's
 # pages. A size that does not scale to a whole number is rounded down, so
 # that text never takes more room than on the 320 wide screen.
-mkdir -p out/320 out/480
+mkdir -p out/320 out/480 out/720
 mono 320 20 12 krux_mono20
 prop 320 Inter-SemiBold 26 krux_hero26
 prop 320 Inter-SemiBold 16 krux_title16
@@ -71,4 +71,13 @@ prop 480 Inter-Medium 21 krux_label14
 prop 480 Inter-Regular 18 krux_sub12
 prop 480 Inter-Medium 16 krux_small11
 prop 480 JetBrainsMono-Regular 19 krux_data13
-ls -la out/320 out/480
+
+mono 720 45 27 krux_mono20
+prop 720 Inter-SemiBold 58 krux_hero26
+prop 720 Inter-SemiBold 36 krux_title16
+prop 720 Inter-SemiBold 45 krux_big20
+prop 720 Inter-Medium 31 krux_label14
+prop 720 Inter-Regular 27 krux_sub12
+prop 720 Inter-Medium 24 krux_small11
+prop 720 JetBrainsMono-Regular 29 krux_data13
+ls -la out/320 out/480 out/720

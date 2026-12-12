@@ -48,4 +48,13 @@ target_compile_definitions(usermod_krux_lcd INTERFACE
 # same sources without a user module's own definitions, so it is told too.
 list(APPEND MICROPY_CPP_DEF_EXTRA KRUX_BOARD_${KRUX_BOARD}=1 LV_LVGL_H_INCLUDE_SIMPLE=1)
 
+# The 5 inch board's panel driver, which ESP-IDF's registry only has with an
+# I2C driver of its own in it.
+if(KRUX_BOARD STREQUAL "WS5")
+    get_filename_component(KRUX_HX8394_SRC
+        ${CMAKE_CURRENT_LIST_DIR}/../../../components/krux_hx8394 ABSOLUTE)
+    target_sources(usermod_krux_lcd INTERFACE ${KRUX_HX8394_SRC}/esp_lcd_hx8394.c)
+    target_include_directories(usermod_krux_lcd INTERFACE ${KRUX_HX8394_SRC})
+endif()
+
 target_link_libraries(usermod INTERFACE usermod_krux_lcd)
