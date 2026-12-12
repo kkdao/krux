@@ -309,6 +309,54 @@ static size_t utf8_put(char *out, uint32_t c) {
     return 4;
 }
 
+static const krux_icon_t *find_icon(const char *name, mp_int_t size) {
+    for (size_t i = 0; i < krux_icon_count; i++) {
+        if (krux_icons[i].size == size && strcmp(krux_icons[i].name, name) == 0) {
+            return &krux_icons[i];
+        }
+    }
+    return NULL;
+}
+
+// Draws an icon over whatever is there. The lock is held.
+static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t ink) {
+    mp_int_t size = icon->size;
+    uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
+    for (mp_int_t row = 0; row < size; row++) {
+        mp_int_t py = y + row;
+        if (py < 0 || py >= SCR_H) {
+            continue;
+        }
+        for (mp_int_t col = 0; col < size; col++) {
+            mp_int_t px = x + col;
+            uint32_t a = icon->coverage[row * size + col];
+            if (a == 0 || px < 0 || px >= SCR_W) {
+                continue;
+            }
+            uint16_t *p = &s_pixels[py * SCR_W + px];
+            uint32_t r = (*p >> 11) & 0x1f, g = (*p >> 5) & 0x3f, b = *p & 0x1f;
+            r = (ir * a + r * (255 - a) + 127) / 255;
+            g = (ig * a + g * (255 - a) + 127) / 255;
+            b = (ib * a + b * (255 - a) + 127) / 255;
+            *p = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    }
+    changed(x, y, x + size - 1, y + size - 1);
+}
+
+// The two signs Krux writes before a fingerprint and before a path. The
+// fonts have neither, so each is drawn as an icon. Krux always writes a
+// space after them, and the icon is wide enough to take some of it.
+static const krux_icon_t *mark_icon(uint32_t c) {
+    if (c == 0x229a) {
+        return find_icon("fingerprint", 20);
+    }
+    if (c == 0x21b3) {
+        return find_icon("path", 17);
+    }
+    return NULL;
+}
+
 // Hands LVGL one run of text whose glyphs are all one cell wide.
 static void draw_run(lv_layer_t *layer, mp_int_t x, mp_int_t y, const char *run, mp_int_t cells,
     mp_int_t cell_w, lv_color_t color) {
@@ -375,6 +423,13 @@ static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
             // own glyph is drawn a pixel past each side so that blocks join,
             // which would mark the cells beside it.
             fill_box(cx, y, cx + CELL_W - 1, y + CELL_H - 1, pixel_of(fg));
+            c = ' ';
+        }
+        const krux_icon_t *mark = mark_icon(c);
+        if (mark != NULL) {
+            // in the middle of its cell and the space after it
+            blend_icon(cx + (2 * CELL_W - mark->size) / 2, y + (CELL_H - mark->size) / 2, mark,
+                pixel_of(fg));
             c = ' ';
         }
         len += utf8_put(run + len, glyph_for(c));
@@ -849,21 +904,44 @@ static const look_font_t *look_font(mp_obj_t in) {
     return &look_fonts[i];
 }
 
+// A mark in a line of the new look, and where it starts in that line.
+typedef struct {
+    const krux_icon_t *icon;
+    mp_int_t x;
+} look_mark_t;
+
+#define LOOK_MARKS 4
+
 // Copies text for one line: what glyph_for() turns into a space becomes
-// one, and the copy stops where the buffer ends. Returns the width.
-static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, size_t size) {
+// one, a mark becomes as many spaces as its icon needs, and the copy stops
+// where the buffer ends. Returns the width.
+static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, size_t size,
+    look_mark_t *marks, size_t *mark_count) {
     const uint8_t *s = (const uint8_t *)text;
     size_t len = 0;
     mp_int_t w = 0;
+    mp_int_t space = lv_font_get_glyph_width(font, ' ', 0);
     for (uint32_t c; (c = utf8_next(&s)) != 0;) {
         c = glyph_for(c);
+        mp_int_t times = 1;
+        const krux_icon_t *icon = mark_icon(c);
+        if (icon != NULL && space > 0) {
+            times = (icon->size + space - 1) / space;
+            c = ' ';
+        }
         if (out != NULL) {
-            if (len + 5 > size) {
+            if (len + 5 * times > size) {
                 break;
             }
-            len += utf8_put(out + len, c);
+            if (icon != NULL && *mark_count < LOOK_MARKS) {
+                marks[*mark_count].icon = icon;
+                marks[(*mark_count)++].x = w;
+            }
+            for (mp_int_t i = 0; i < times; i++) {
+                len += utf8_put(out + len, c);
+            }
         }
-        w += lv_font_get_glyph_width(font, c, 0);
+        w += times * lv_font_get_glyph_width(font, c, 0);
     }
     if (out != NULL) {
         out[len] = 0;
@@ -873,7 +951,7 @@ static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, si
 
 // text_width(text, font)
 static mp_obj_t lcd_text_width(mp_obj_t text, mp_obj_t font) {
-    return mp_obj_new_int(look_line(mp_obj_str_get_str(text), look_font(font)->font, NULL, 0));
+    return mp_obj_new_int(look_line(mp_obj_str_get_str(text), look_font(font)->font, NULL, 0, NULL, NULL));
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(lcd_text_width_obj, lcd_text_width);
 
@@ -884,7 +962,9 @@ static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
     mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
     const look_font_t *f = look_font(args[4]);
     char line[192];
-    mp_int_t w = look_line(mp_obj_str_get_str(args[2]), f->font, line, sizeof(line));
+    look_mark_t marks[LOOK_MARKS];
+    size_t mark_count = 0;
+    mp_int_t w = look_line(mp_obj_str_get_str(args[2]), f->font, line, sizeof(line), marks, &mark_count);
     if (w == 0) {
         return mp_obj_new_int(0);
     }
@@ -903,6 +983,10 @@ static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
         lv_area_t area = {x, top, x + w + 1, top + lh - 1};
         lv_draw_label(&layer, &dsc, &area);
         layer_end(&layer, x, top, x + w + 1, top + lh - 1);
+    }
+    for (size_t i = 0; i < mark_count; i++) {
+        const krux_icon_t *icon = marks[i].icon;
+        blend_icon(x + marks[i].x, y - icon->size / 2, icon, pixel_of(mp_obj_get_int(args[3])));
     }
     unlock();
     return mp_obj_new_int(w);
@@ -949,41 +1033,14 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_box_obj, 6, 7, lcd_box);
 static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
     need_init();
     mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
-    const char *name = mp_obj_str_get_str(args[2]);
-    uint16_t ink = pixel_of(mp_obj_get_int(args[3]));
     mp_int_t size = n_args > 4 ? mp_obj_get_int(args[4]) : 17;
-    const krux_icon_t *icon = NULL;
-    for (size_t i = 0; i < krux_icon_count; i++) {
-        if (krux_icons[i].size == size && strcmp(krux_icons[i].name, name) == 0) {
-            icon = &krux_icons[i];
-            break;
-        }
-    }
+    const krux_icon_t *icon = find_icon(mp_obj_str_get_str(args[2]), size);
     if (icon == NULL) {
         mp_raise_ValueError(MP_ERROR_TEXT("no such icon"));
     }
-    uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
+    uint16_t ink = pixel_of(mp_obj_get_int(args[3]));
     lock();
-    for (mp_int_t row = 0; row < size; row++) {
-        mp_int_t py = y + row;
-        if (py < 0 || py >= SCR_H) {
-            continue;
-        }
-        for (mp_int_t col = 0; col < size; col++) {
-            mp_int_t px = x + col;
-            uint32_t a = icon->coverage[row * size + col];
-            if (a == 0 || px < 0 || px >= SCR_W) {
-                continue;
-            }
-            uint16_t *p = &s_pixels[py * SCR_W + px];
-            uint32_t r = (*p >> 11) & 0x1f, g = (*p >> 5) & 0x3f, b = *p & 0x1f;
-            r = (ir * a + r * (255 - a) + 127) / 255;
-            g = (ig * a + g * (255 - a) + 127) / 255;
-            b = (ib * a + b * (255 - a) + 127) / 255;
-            *p = (uint16_t)((r << 11) | (g << 5) | b);
-        }
-    }
-    changed(x, y, x + size - 1, y + size - 1);
+    blend_icon(x, y, icon, ink);
     unlock();
     return mp_const_none;
 }
