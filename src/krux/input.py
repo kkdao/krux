@@ -120,7 +120,8 @@ class Input:
             self.page = None
         if self.page_prev and self.page_prev_value() == PRESSED:
             self.page_prev = None
-        if self.touch and self.touch_value() == PRESSED:
+        # On P4 boards touch is all there is, without it nothing can be used
+        if self.touch and not kboard.is_p4 and self.touch_value() == PRESSED:
             self.touch = None
             kboard.has_touchscreen = None
 

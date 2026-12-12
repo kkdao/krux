@@ -21,7 +21,9 @@ class Chip:
         return bytes([x & 0xFF, x >> 8, y & 0xFF, y >> 8])
 
     def writeto_mem(self, addr, reg, value, mem_size):
-        assert (addr, reg, value, mem_size) == (self.addr, 0x814E, 0, 16)
+        assert (reg, value, mem_size) == (0x814E, 0, 16)
+        if addr != self.addr or self.fail:
+            raise OSError(5)
         self.status = 0
 
     def report(self, *point):
@@ -112,3 +114,27 @@ def test_the_3_5_keeps_its_threshold(p4_ws35):
     from krux.krux_settings import Settings
 
     assert Settings().hardware.touch.threshold == 22
+
+
+def test_a_touch_from_before_the_start_is_forgotten(mocker, p4_guition43):
+    from krux.touchscreens import gt911_p4
+
+    chip = Chip()
+    chip.report(240, 700)
+    mocker.patch.object(gt911_p4, "i2c_bus", chip)
+    gt911_p4.touch_control.activate()
+    assert gt911_p4.touch_control.current_point() is None
+    assert not gt911_p4.touch_control.event()
+
+
+def test_a_finger_on_the_glass_at_start_keeps_touch(mocker, p4_guition43):
+    from krux.touchscreens import gt911_p4
+
+    chip = Chip()
+    mocker.patch.object(gt911_p4, "i2c_bus", chip)
+    mocker.patch("krux.touch.Touch.value", return_value=0)
+    from krux.input import Input
+    from krux.kboard import kboard
+
+    assert Input().touch is not None
+    assert kboard.has_touchscreen

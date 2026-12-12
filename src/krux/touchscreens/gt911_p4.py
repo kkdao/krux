@@ -49,10 +49,12 @@ class GT911P4(Touchscreen):
         self._width = board.config["lcd"]["height"]
 
     def activate(self, *_):
-        """Finds the chip's address"""
+        """Finds the chip's address. A report from before the board started,
+        such as the touch on Reboot, is thrown away: the chip keeps it and
+        does not lose it with the restart."""
         for addr in GT911_ADDRESSES:
             try:
-                i2c_bus.readfrom_mem(addr, GT911_STATUS, 1, mem_size=16)
+                i2c_bus.writeto_mem(addr, GT911_STATUS, 0, mem_size=16)
                 self.addr = addr
                 return
             except OSError:
