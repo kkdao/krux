@@ -467,3 +467,98 @@ def test_the_wallet_choices_are_headed_by_what_they_choose(mocker, back, method,
     mocker.patch.object(Menu, "run_loop", look_at)
     getattr(WalletSettings(back), method)()
     assert seen == [title]
+
+
+def touching(ctx, points):
+    """Answers each wait with the next point, as the touch code would. A
+    point that belongs to nothing leaves the page waiting."""
+    from krux.input import BUTTON_TOUCH
+
+    points = list(points)
+
+    def wait(*_args, **_kwargs):
+        while points:
+            point = points.pop(0)
+            if ctx.input.touch.valid_position(point):
+                ctx.input.touch.index = ctx.input.touch._touched_index(point)
+                return BUTTON_TOUCH
+        raise Left
+
+    ctx.input.wait_for_button.side_effect = wait
+
+
+def wallet_key():
+    from embit.networks import NETWORKS
+    from krux.key import Key, TYPE_SINGLESIG
+
+    return Key(WORDS_12, TYPE_SINGLESIG, NETWORKS["main"])
+
+
+NO, YES = (80, 440), (240, 440)
+
+
+def test_only_yes_signs_a_message(mocker, page):
+    """Whoever wrote the message cannot get it signed by a touch on No, on
+    the message, or between the two"""
+    from krux.pages.home_pages.sign_message_ui import SignMessage
+
+    path = "m/84h/0h/0h/0/0"
+    page.wallet.key = wallet_key()
+    page.display.draw_hcentered_text.return_value = 1
+    page.display.to_lines.side_effect = lambda text, *_: [text]
+    signs = mocker.spy(page.wallet.key, "sign_at")
+    ui = SignMessage(page)
+    mocker.patch.object(ui, "fit_to_line", return_value="bc1q")
+
+    touching(page, [NO])
+    assert ui._sign_at_address(b"pay me", path, "bc1q") is None
+    touching(page, [(80, 100), (240, 100), (240, 400)])
+    with pytest.raises(Left):
+        ui._sign_at_address(b"pay me", path, "bc1q")
+    signs.assert_not_called()
+
+    # the touch after it leaves the page with the signature
+    touching(page, [YES, YES])
+    assert ui._sign_at_address(b"pay me", path, "bc1q")
+    signs.assert_called_once()
+
+
+def test_only_its_entry_signs_a_transaction(mocker, page):
+    """The arrow, the heading and the entry of a missing card sign nothing"""
+    from krux.pages.home_pages.home import Home
+    from krux.psbt import PSBTSigner
+    from krux.qr import FORMAT_NONE
+    from krux.wallet import Wallet
+
+    key = wallet_key()
+    page.wallet = Wallet(key)
+    page.is_logged_in.return_value = True
+    psbt = spending(key, nested=False).serialize()
+    signer = PSBTSigner(page.wallet, psbt, FORMAT_NONE)
+    signer.outputs()
+    signs = mocker.spy(signer, "sign")
+    home = Home(page)
+    mocker.patch.object(home, "has_sd_card", return_value=False)
+
+    def entry(index):
+        """The middle of an entry of the menu on the screen"""
+        x0, y0, x1, y1 = page.input.touch.rects[index]
+        return ((x0 + x1) // 2, (y0 + y1) // 2)
+
+    touching(page, [(200, 10)])
+    with pytest.raises(Left):
+        home._sign_menu(signer, None, [])
+    to_qr, to_sd, arrow = entry(1), entry(2), entry(3)
+
+    touching(page, [(200, 50), to_sd])
+    with pytest.raises(Left):
+        home._sign_menu(signer, None, [])
+    touching(page, [arrow])
+    home._sign_menu(signer, None, [])
+    signs.assert_not_called()
+    assert not signer.psbt.inputs[0].partial_sigs
+
+    touching(page, [to_qr])
+    with pytest.raises(Left):
+        home._sign_menu(signer, None, [])
+    assert signer.psbt.inputs[0].partial_sigs
