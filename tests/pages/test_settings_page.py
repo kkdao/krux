@@ -970,3 +970,25 @@ def test_p4_brightness_setting(mocker, p4_ws35):
     SettingsPage(ctx).category_setting(display, display.setting_list()[0])
     assert display.brightness == "2"
     ctx.display.set_board_backlight.assert_called_once_with("2")
+
+
+def test_p4_has_no_printer(mocker, p4_ws35):
+    """No printer works with these boards, so nothing offers one, and a
+    settings file from another board does not bring it back"""
+    from krux.krux_settings import Settings, THERMAL_ADAFRUIT_TXT
+    from krux.pages import Page
+    from krux.pages.device_tests import DeviceTests
+    from krux.settings import store
+
+    hardware = Settings().hardware
+    names = [type(space).__name__ for space in hardware.namespace_list()]
+    assert names == ["ButtonsSettings", "DisplaySettings", "TouchSettings"]
+    store.set("settings.printer", "driver", THERMAL_ADAFRUIT_TXT)
+    assert hardware.printer.driver == "none"
+    assert not Page(mocker.MagicMock(), None).has_printer()
+    ctx = mocker.MagicMock()
+    ctx.display.width.return_value = 320
+    ctx.display.height.return_value = 480
+    entries = [entry[0] for entry in DeviceTests(ctx).menu.menu]
+    assert "Check SD Card" in entries
+    assert "Print Test QR" not in entries

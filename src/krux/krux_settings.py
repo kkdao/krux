@@ -283,6 +283,8 @@ class PrinterSettings(SettingsNamespace):
         CNC_FILE_DRIVER: ("cnc", "FilePrinter"),
         CNC_GRBL_DRIVER: ("cnc", "GRBLPrinter"),
     }
+    if kboard.is_p4:  # no printer works with these
+        PRINTERS = {"none": ("none", None)}
     namespace = "settings.printer"
     driver = CategorySetting("driver", "none", list(PRINTERS.keys()))
 
@@ -387,6 +389,13 @@ class HardwareSettings(SettingsNamespace):
             self.display = DisplayAmgSettings()
         elif kboard.can_flip_orientation or kboard.can_control_brightness:
             self.display = DisplaySettings()
+
+    def namespace_list(self):
+        """Returns the list of child SettingsNamespace objects"""
+        namespaces = super().namespace_list()
+        if kboard.is_p4:
+            namespaces.remove(self.printer)
+        return namespaces
 
     def label(self, attr):
         """Returns a label for UI when given a setting name or namespace"""

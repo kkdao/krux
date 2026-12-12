@@ -488,3 +488,20 @@ def test_p4_grid_and_qr_code_share_one_grid(mocker, p4_guition43):
         view.draw_grided_qr(mode)
         kwargs = ctx.display.draw_qr_code.call_args.kwargs
         assert kwargs.get("on_grid", False) == (mode != STANDARD_MODE)
+
+
+def test_p4_qr_menu_has_no_print_entry(mocker, p4_guition43):
+    from krux.input import BUTTON_ENTER
+    from krux.pages import MENU_CONTINUE, MENU_EXIT, qr_view
+
+    ctx = mocker.MagicMock()
+    ctx.display.width.return_value = 320
+    ctx.display.height.return_value = 534
+    ctx.input.wait_for_button.return_value = BUTTON_ENTER
+    menu = mocker.patch.object(qr_view, "Menu")
+    menu.return_value.run_loop.return_value = (0, MENU_EXIT)
+    view = qr_view.SeedQRView(ctx, data="0" * 48, title="t")
+    assert view.display_qr() == MENU_CONTINUE
+    entries = [entry[0] for entry in menu.call_args[0][1]]
+    assert "Return to QR Viewer" in entries
+    assert "Print as QR" not in entries

@@ -33,9 +33,10 @@ class DeviceTests(Page):
     def __init__(self, ctx):
         menu_items = [
             (t("Check SD Card"), self.sd_check),
-            (t("Print Test QR"), self.print_test),
             (t("Test Suite"), self.test_suite),
         ]
+        if not kboard.is_p4:  # no printer works with these
+            menu_items.insert(1, (t("Print Test QR"), self.print_test))
         if kboard.has_touchscreen:
             menu_items += [(t("Touchscreen"), self.test_touch)]
         super().__init__(

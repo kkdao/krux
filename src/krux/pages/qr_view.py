@@ -579,6 +579,8 @@ class SeedQRView(Page):
                 ),
                 (t("Print as QR"), printer_func),
             ]
+            if kboard.is_p4:  # no printer works with these
+                qr_menu.pop()
             submenu = Menu(self.ctx, qr_menu, back_label=t("Back to Menu"))
             _, status = submenu.run_loop()
             if status == MENU_EXIT:
