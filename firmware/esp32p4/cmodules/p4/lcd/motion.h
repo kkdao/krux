@@ -24,6 +24,13 @@ void motion_cleared(void);
 // The new page is complete, so the fade need not wait for more of it.
 void motion_ready(void);
 
+// Keeps a copy of the canvas as it is now, for motion_kept(). False while
+// a fade needs that memory, or when there is none.
+bool motion_keep(void);
+
+// The copy, or NULL when there is none. The next fade takes its memory.
+const uint16_t *motion_kept(void);
+
 // Lights a box up for a moment, for a touch.
 void motion_light(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius, lv_color_t color);
 

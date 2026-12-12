@@ -373,3 +373,79 @@ class KeyCard:
         for i, (line, ink) in enumerate(self.lines):
             lcd.text(style.MARGIN + 10, y + 38 + i * KEY_LINE, line, ink, lcd.FONT_DATA)
         return y + self.height
+
+
+TXID_ROWS = 4  # of four groups of four characters
+
+
+def final_txid(signer):
+    """The ID a signed transaction will have, as bytes. None when it is not
+    known yet: what old and nested addresses are spent with is part of the
+    ID, and it is only put in place once all have signed."""
+    from krux.key import P2WPKH, P2WSH, P2TR
+
+    if signer.policy["type"] not in (P2WPKH, P2WSH, P2TR):
+        return None
+    return signer.psbt.tx.txid()
+
+
+def draw_txid(ctx, txid, y, shade):
+    """A card with a transaction's ID, in groups as addresses are shown"""
+    from binascii import hexlify
+
+    width = ctx.display.width() - 2 * style.MARGIN
+    lcd.box(
+        style.MARGIN,
+        y,
+        width,
+        36 + TXID_ROWS * style.LINE_HEIGHT + 12,
+        style.RADIUS,
+        shade(style.CARD),
+        shade(style.EDGE),
+    )
+    label = "Transaction ID"
+    centered(style.MARGIN, width, y + 20, t(label), shade(style.DIM), lcd.FONT_SUB)
+    txid = hexlify(txid).decode()
+    step = lcd.string_width_px("00000")
+    left = (ctx.display.width() - 4 * step + lcd.string_width_px("0")) // 2
+    for i in range(16):
+        lcd.draw_string(
+            left + i % 4 * step,
+            y + 36 + i // 4 * style.LINE_HEIGHT,
+            txid[4 * i : 4 * i + 4],
+            shade(style.TEXT if i % 2 else style.SIGNED),
+            shade(style.CARD),
+        )
+
+
+def signed_page(ctx, signer=None):
+    """Something was signed. For a transaction this page shows what leaves
+    the wallet and its ID, to compare with the wallet software, and stays
+    until it is touched."""
+    from krux import motion_p4
+
+    label = "Signed"
+    if signer is None:
+        if motion_p4.moves():
+            y = ctx.display.height() // 2 - 80
+            motion_p4.draw_tick(ctx, b"\x5a\x3c\x96", y, t(label))
+            motion_p4.rest()
+        return
+    txid = final_txid(signer)
+    y = motion_p4.draw_tick(ctx, txid or b"\x5a\x3c\x96", 72, t(label))
+
+    def details(shade):
+        if signer.spend_amount:
+            from krux.format import format_btc
+            from krux.psbt import BTC_SYMBOL
+            from krux.settings import THIN_SPACE
+
+            amount = BTC_SYMBOL + THIN_SPACE + format_btc(signer.spend_amount)
+            width = ctx.display.width()
+            x = (width - lcd.text_width(amount, lcd.FONT_BIG)) // 2
+            lcd.text(x, y + 18, amount, shade(style.TEXT), lcd.FONT_BIG)
+        if txid:
+            draw_txid(ctx, txid, y + 48, shade)
+
+    motion_p4.appear(ctx, details)
+    ctx.input.wait_for_button()

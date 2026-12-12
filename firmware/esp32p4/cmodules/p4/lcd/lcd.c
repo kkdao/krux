@@ -33,6 +33,7 @@
 #include "krux_image.h"
 #include "motion.h"
 #include "rain.h"
+#include "gather.h"
 
 // The handler task's stack. It renders the canvas into the display's
 // buffers, never a page.
@@ -325,9 +326,8 @@ static const krux_icon_t *find_icon(const char *name, mp_int_t size) {
     return NULL;
 }
 
-// Draws an icon over whatever is there, or only what of it lies within
-// `open` pixels of its middle. The lock is held.
-static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t ink, mp_int_t open) {
+// Draws an icon over whatever is there. The lock is held.
+static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t ink) {
     mp_int_t size = icon->size;
     uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
     for (mp_int_t row = 0; row < size; row++) {
@@ -338,9 +338,7 @@ static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t
         for (mp_int_t col = 0; col < size; col++) {
             mp_int_t px = x + col;
             uint32_t a = icon->coverage[row * size + col];
-            // twice the distance from the middle, which can be between pixels
-            mp_int_t dx = 2 * col + 1 - size, dy = 2 * row + 1 - size;
-            if (a == 0 || px < 0 || px >= SCR_W || dx * dx + dy * dy > 4 * open * open) {
+            if (a == 0 || px < 0 || px >= SCR_W) {
                 continue;
             }
             uint16_t *p = &s_pixels[py * SCR_W + px];
@@ -439,7 +437,7 @@ static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
         if (mark != NULL) {
             // in the middle of its cell and the space after it
             blend_icon(cx + (2 * CELL_W - mark->size) / 2, y + (CELL_H - mark->size) / 2, mark,
-                pixel_of(fg), mark->size);
+                pixel_of(fg));
             c = ' ';
         }
         len += utf8_put(run + len, glyph_for(c));
@@ -998,8 +996,7 @@ static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
     }
     for (size_t i = 0; i < mark_count; i++) {
         const krux_icon_t *icon = marks[i].icon;
-        blend_icon(x + marks[i].x, y - icon->size / 2, icon, pixel_of(mp_obj_get_int(args[3])),
-            icon->size);
+        blend_icon(x + marks[i].x, y - icon->size / 2, icon, pixel_of(mp_obj_get_int(args[3])));
     }
     unlock();
     return mp_obj_new_int(w);
@@ -1041,9 +1038,8 @@ static mp_obj_t lcd_box(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_box_obj, 6, 7, lcd_box);
 
-// icon(x, y, name, color, size=17, open=all): one of the icons, its top
-// left corner at x, y, over whatever is there. With `open` only what lies
-// within that many pixels of its middle is drawn.
+// icon(x, y, name, color, size=17): one of the icons, its top left corner
+// at x, y, over whatever is there.
 static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
     need_init();
     mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
@@ -1053,13 +1049,12 @@ static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
         mp_raise_ValueError(MP_ERROR_TEXT("no such icon"));
     }
     uint16_t ink = pixel_of(mp_obj_get_int(args[3]));
-    mp_int_t open = n_args > 5 ? MIN(MAX(mp_obj_get_int(args[5]), 0), size) : size;
     lock();
-    blend_icon(x, y, icon, ink, open);
+    blend_icon(x, y, icon, ink);
     unlock();
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 6, lcd_icon);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 5, lcd_icon);
 
 // arc(x, y, radius, width, start, end, color): part of a ring around x,
 // y, from start to end degrees, clockwise from the top.
@@ -1095,39 +1090,6 @@ static mp_obj_t lcd_arc(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_arc_obj, 7, 7, lcd_arc);
 
-// stroke(x0, y0, x1, y1, width, color): a smooth line with round ends.
-static mp_obj_t lcd_stroke(size_t n_args, const mp_obj_t *args) {
-    (void)n_args;
-    need_init();
-    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
-    mp_int_t x1 = mp_obj_get_int(args[2]), y1 = mp_obj_get_int(args[3]);
-    mp_int_t width = mp_obj_get_int(args[4]);
-    if (width <= 0) {
-        return mp_const_none;
-    }
-    mp_int_t left = MIN(x0, x1) - width, right = MAX(x0, x1) + width;
-    mp_int_t top = MIN(y0, y1) - width, bottom = MAX(y0, y1) + width;
-    lock();
-    lv_layer_t layer;
-    if (layer_begin(&layer, left, top, right, bottom)) {
-        lv_draw_line_dsc_t dsc;
-        lv_draw_line_dsc_init(&dsc);
-        dsc.color = lv_color_of(mp_obj_get_int(args[5]));
-        dsc.width = width;
-        dsc.round_start = 1;
-        dsc.round_end = 1;
-        dsc.p1.x = x0;
-        dsc.p1.y = y0;
-        dsc.p2.x = x1;
-        dsc.p2.y = y1;
-        lv_draw_line(&layer, &dsc);
-        layer_end(&layer, left, top, right, bottom);
-    }
-    unlock();
-    return mp_const_none;
-}
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_stroke_obj, 6, 6, lcd_stroke);
-
 // ---- motion, see motion.c ----
 
 // fade(): the page drawn next takes the place of this one with a fade.
@@ -1139,6 +1101,111 @@ static mp_obj_t lcd_fade(void) {
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(lcd_fade_obj, lcd_fade);
+
+static const krux_shape_t *find_shape(mp_obj_t name) {
+    const char *wanted = mp_obj_str_get_str(name);
+    for (size_t i = 0; i < KRUX_SHAPE_COUNT; i++) {
+        if (strcmp(krux_shapes[i].name, wanted) == 0) {
+            return &krux_shapes[i];
+        }
+    }
+    mp_raise_ValueError(MP_ERROR_TEXT("no such shape"));
+}
+
+// gather(x, y, name, moment, number, bg, ink, glow): the bits of a number,
+// given as bytes, become a shape with its top left corner at x, y. moment
+// goes from 0 to GATHER_END, and the shape is complete from GATHER_WHOLE
+// on. GATHER_AROUND pixels on each side of it are drawn over.
+static mp_obj_t lcd_gather(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    const krux_shape_t *shape = find_shape(args[2]);
+    mp_int_t moment = mp_obj_get_int(args[3]);
+    mp_buffer_info_t number;
+    mp_get_buffer_raise(args[4], &number, MP_BUFFER_READ);
+    uint16_t colors[3];
+    for (int i = 0; i < 3; i++) {
+        colors[i] = pixel_of(mp_obj_get_int(args[5 + i]));
+    }
+    mp_int_t end = shape->size + KRUX_GATHER_AROUND - 1;
+    lock();
+    krux_gather_draw(s_pixels, SCR_W, s_top, s_bottom, shape, x, y, moment, number.buf, number.len,
+        colors[0], colors[1], colors[2]);
+    changed(x - KRUX_GATHER_AROUND, y - KRUX_GATHER_AROUND, x + end, y + end);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_gather_obj, 8, 8, lcd_gather);
+
+// gather_size(name): how wide and high one of those shapes is.
+static mp_obj_t lcd_gather_size(mp_obj_t name) {
+    return MP_OBJ_NEW_SMALL_INT(find_shape(name)->size);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(lcd_gather_size_obj, lcd_gather_size);
+
+// keep(): remembers the screen as it is now, for place(). False when it
+// cannot, for instance while a page still fades.
+static mp_obj_t lcd_keep(void) {
+    need_init();
+    lock();
+    bool kept = motion_keep();
+    unlock();
+    return mp_obj_new_bool(kept);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_keep_obj, lcd_keep);
+
+// place(from_x, from_y, from_w, from_h, x, y, w, h): draws a box of the
+// screen keep() remembered at another place, as small as w by h. Each pixel
+// is the average of all it stands for, so a thing that shrinks stays
+// smooth. It is not made for drawing things larger.
+static mp_obj_t lcd_place(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t v[8];
+    for (int i = 0; i < 8; i++) {
+        v[i] = mp_obj_get_int(args[i]);
+    }
+    mp_int_t fx = v[0], fy = v[1], fw = v[2], fh = v[3];
+    mp_int_t x = v[4], y = v[5], w = v[6], h = v[7];
+    if (fx < 0 || fy < 0 || fw <= 0 || fh <= 0 || fw > SCR_W - fx || fh > SCR_H - fy
+        || w <= 0 || h <= 0 || w > fw || h > fh) {
+        mp_raise_ValueError(MP_ERROR_TEXT("bad box"));
+    }
+    mp_int_t x0 = x, y0 = y, x1 = x + w - 1, y1 = y + h - 1;
+    lock();
+    const uint16_t *kept = motion_kept();
+    if (kept && clip(&x0, &y0, &x1, &y1)) {
+        // where a pixel's edges fall in the box it comes from, in 1/256
+        for (mp_int_t py = y0; py <= y1; py++) {
+            uint32_t top = (uint32_t)(py - y) * fh * 256 / h;
+            uint32_t bottom = (uint32_t)(py - y + 1) * fh * 256 / h;
+            for (mp_int_t px = x0; px <= x1; px++) {
+                uint32_t left = (uint32_t)(px - x) * fw * 256 / w;
+                uint32_t right = (uint32_t)(px - x + 1) * fw * 256 / w;
+                uint64_t r = 0, g = 0, b = 0, all = 0;
+                for (uint32_t sy = top / 256; sy * 256 < bottom; sy++) {
+                    uint32_t tall = MIN(bottom, (sy + 1) * 256) - MAX(top, sy * 256);
+                    const uint16_t *row = &kept[(fy + sy) * SCR_W + fx];
+                    for (uint32_t sx = left / 256; sx * 256 < right; sx++) {
+                        uint32_t much = tall * (MIN(right, (sx + 1) * 256) - MAX(left, sx * 256));
+                        uint16_t p = row[sx];
+                        r += (uint64_t)much * (p >> 11);
+                        g += (uint64_t)much * ((p >> 5) & 0x3f);
+                        b += (uint64_t)much * (p & 0x1f);
+                        all += much;
+                    }
+                }
+                s_pixels[py * SCR_W + px] = (uint16_t)(((r + all / 2) / all << 11)
+                    | ((g + all / 2) / all << 5) | (b + all / 2) / all);
+            }
+        }
+        changed(x0, y0, x1, y1);
+    }
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_place_obj, 8, 8, lcd_place);
 
 // light(x, y, w, h, radius, color): lights a box up for a moment.
 static mp_obj_t lcd_light(size_t n_args, const mp_obj_t *args) {
@@ -1260,7 +1327,13 @@ static const mp_rom_map_elem_t lcd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_box), MP_ROM_PTR(&lcd_box_obj)},
     {MP_ROM_QSTR(MP_QSTR_icon), MP_ROM_PTR(&lcd_icon_obj)},
     {MP_ROM_QSTR(MP_QSTR_arc), MP_ROM_PTR(&lcd_arc_obj)},
-    {MP_ROM_QSTR(MP_QSTR_stroke), MP_ROM_PTR(&lcd_stroke_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gather), MP_ROM_PTR(&lcd_gather_obj)},
+    {MP_ROM_QSTR(MP_QSTR_gather_size), MP_ROM_PTR(&lcd_gather_size_obj)},
+    {MP_ROM_QSTR(MP_QSTR_GATHER_AROUND), MP_ROM_INT(KRUX_GATHER_AROUND)},
+    {MP_ROM_QSTR(MP_QSTR_GATHER_WHOLE), MP_ROM_INT(KRUX_GATHER_WHOLE)},
+    {MP_ROM_QSTR(MP_QSTR_GATHER_END), MP_ROM_INT(KRUX_GATHER_END)},
+    {MP_ROM_QSTR(MP_QSTR_keep), MP_ROM_PTR(&lcd_keep_obj)},
+    {MP_ROM_QSTR(MP_QSTR_place), MP_ROM_PTR(&lcd_place_obj)},
     {MP_ROM_QSTR(MP_QSTR_fade), MP_ROM_PTR(&lcd_fade_obj)},
     {MP_ROM_QSTR(MP_QSTR_light), MP_ROM_PTR(&lcd_light_obj)},
     {MP_ROM_QSTR(MP_QSTR_rain), MP_ROM_PTR(&lcd_rain_obj)},

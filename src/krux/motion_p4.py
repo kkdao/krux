@@ -35,12 +35,13 @@ from krux.krux_settings import Settings
 
 TOUCH_LIGHT = style_p4.grey(18)
 FRAME_MS = 24  # the least time one picture of a drawn motion stays
-REVEAL_ICON = 72
-REVEAL_FRAMES = 18
-REVEAL_REST_MS = 450  # the settled fingerprint stays at least this long
-TICK_FRAMES = 14
-TICK_REST_MS = 450
-TICK_RADIUS = 40
+GATHER_FRAMES = 36  # bits fly in and become a fingerprint or a tick
+SHEEN_FRAMES = 9  # a light runs over it once
+REVEAL_REST_MS = 350  # the settled fingerprint stays at least this long
+GLIDE_FRAMES = 14  # it moves to its place in the top bar
+SIGNED_REST_MS = 450
+APPEAR_FRAMES = 8
+NUMBER_HEIGHT = 24
 
 
 def moves():
@@ -79,93 +80,179 @@ def light_touched(touch, i):
             )
 
 
+def mix(color, other, part, whole):
+    """part of whole of the way from color to other, both as the screen's
+    16 bit colours in Krux's byte order"""
+    one, two = [((c & 0xFF) << 8) | (c >> 8) for c in (color, other)]
+    value = 0
+    for shift, bits in ((11, 0x1F), (5, 0x3F), (0, 0x1F)):
+        start, end = (one >> shift) & bits, (two >> shift) & bits
+        value |= (start + (end - start) * part // whole) << shift
+    return ((value & 0xFF) << 8) | (value >> 8)
+
+
+def _glide(start, end, frame, frames):
+    """start to end, slow at both ends"""
+    part = 1000 * frame // frames
+    part = part * part * (3000 - 2 * part) // 1000000
+    return start + (end - start) * part // 1000
+
+
+def _gather(ctx, shape, number, place, ink, draw_more):
+    """The bits of a number, given as bytes, fly in from all around and
+    become a shape at place. draw_more(part, whole) draws what else is shown
+    there."""
+    for frame in range(1, GATHER_FRAMES + SHEEN_FRAMES + 1):
+        if frame <= GATHER_FRAMES:
+            moment = lcd.GATHER_WHOLE * frame // GATHER_FRAMES
+        else:
+            moment = lcd.GATHER_WHOLE + (lcd.GATHER_END - lcd.GATHER_WHOLE) * (
+                frame - GATHER_FRAMES
+            ) // (SHEEN_FRAMES)
+        lcd.hold()
+        try:
+            lcd.gather(*place, shape, moment, number, style_p4.BG, ink, style_p4.TEXT)
+            draw_more(min(frame, GATHER_FRAMES), GATHER_FRAMES)
+        finally:
+            lcd.show()
+        ctx.input.wdt_feed_inc_entropy()
+        time.sleep_ms(FRAME_MS)
+
+
+def _glide_to_top_bar(ctx, number, icon, text):
+    """The fingerprint and its number, boxes on the screen as (x, y, width,
+    height), shrink into their places in the top bar of the next page"""
+    if not lcd.keep():
+        return
+    middle = style_p4.TOP_BAR // 2
+    x = style_p4.top_bar_fingerprint_x(ctx)
+    size = style_p4.FINGERPRINT_ICON
+    icon_end = (x, middle - size // 2, size, size)
+    width = min(lcd.text_width(number, lcd.FONT_DATA), text[2])
+    height = text[3] * width // text[2]
+    text_end = (
+        x + style_p4.FINGERPRINT_LEAD,
+        middle - height // 2,
+        width,
+        height,
+    )
+    # the fingerprint is ahead, so that the number never runs into it
+    ahead = GLIDE_FRAMES - 2
+    places = (icon, text)
+    for frame in range(1, GLIDE_FRAMES + 1):
+        last, places = places, (
+            tuple(
+                _glide(a, b, min(frame, ahead), ahead) for a, b in zip(icon, icon_end)
+            ),
+            tuple(_glide(a, b, frame, GLIDE_FRAMES) for a, b in zip(text, text_end)),
+        )
+        lcd.hold()
+        try:
+            for box in last:
+                lcd.fill_rectangle(*box, style_p4.BG)
+            if frame < GLIDE_FRAMES:
+                lcd.place(*icon, *places[0])
+                lcd.place(*text, *places[1])
+            else:
+                # as the top bar draws it, so that it stands still from here
+                style_p4.draw_fingerprint(x, middle, number)
+        finally:
+            lcd.show()
+        ctx.input.wdt_feed_inc_entropy()
+        time.sleep_ms(FRAME_MS)
+
+
 def reveal_fingerprint(ctx):
-    """A wallet was loaded: its fingerprint opens from the middle and the
-    number settles from left to right, then stays still for a moment"""
+    """A wallet was loaded: the bits of its fingerprint fly in and become
+    one while the number settles. Both stand still for a moment, then move
+    up to where the next page shows them in its top bar."""
     if not moves():
         return
     number = ctx.wallet.key.fingerprint_hex_str()
     width = ctx.display.width()
-    x = (width - REVEAL_ICON) // 2
-    y = ctx.display.height() // 2 - REVEAL_ICON
-    text_x = (width - lcd.string_width_px(number)) // 2
-    text_y = y + REVEAL_ICON + 20
-    fade()
-    ctx.display.clear()
-    for frame in range(1, REVEAL_FRAMES + 1):
-        settled = len(number) * frame // REVEAL_FRAMES
+    size = lcd.gather_size("fingerprint")
+    x = (width - size) // 2
+    y = (ctx.display.height() - size - 24 - NUMBER_HEIGHT) // 2
+    text_width = lcd.string_width_px(number)
+    text_x = (width - text_width) // 2
+    text_y = y + size + 24
+
+    def draw_number(part, whole):
+        settled = len(number) * part // whole
         # what is not settled yet runs through the digits, and is dim
         running = "".join(
-            "%x" % ((7 * frame + 5 * i) % 16) for i in range(settled, len(number))
+            "%x" % ((7 * (part // 2) + 5 * i) % 16) for i in range(settled, len(number))
         )
-        lcd.hold()
-        try:
-            lcd.fill_rectangle(x, y, REVEAL_ICON, REVEAL_ICON, style_p4.BG)
-            lcd.icon(
-                x,
-                y,
-                "fingerprint",
-                style_p4.HIGHLIGHT,
-                REVEAL_ICON,
-                REVEAL_ICON * frame // REVEAL_FRAMES * 3 // 4,
-            )
-            lcd.draw_string(
-                text_x, text_y, number[:settled], style_p4.HIGHLIGHT, style_p4.BG
-            )
-            if running:
-                running_x = text_x + lcd.string_width_px(number[:settled])
-                lcd.draw_string(running_x, text_y, running, style_p4.OFF, style_p4.BG)
-        finally:
-            lcd.show()
-        ctx.input.wdt_feed_inc_entropy()
-        time.sleep_ms(FRAME_MS)
+        lcd.draw_string(
+            text_x, text_y, number[:settled], style_p4.HIGHLIGHT, style_p4.BG
+        )
+        if running:
+            running_x = text_x + lcd.string_width_px(number[:settled])
+            lcd.draw_string(running_x, text_y, running, style_p4.OFF, style_p4.BG)
+
+    fade()
+    ctx.display.clear()
+    _gather(
+        ctx,
+        "fingerprint",
+        ctx.wallet.key.fingerprint,
+        (x, y),
+        style_p4.HIGHLIGHT,
+        draw_number,
+    )
     time.sleep_ms(REVEAL_REST_MS)
-
-
-def _part_of_line(x, y, start, end, part, whole):
-    """Draws part of whole of one line of the tick"""
-    lcd.stroke(
-        x + start[0],
-        y + start[1],
-        x + start[0] + (end[0] - start[0]) * part // whole,
-        y + start[1] + (end[1] - start[1]) * part // whole,
-        5,
-        style_p4.CHARGE,
+    _glide_to_top_bar(
+        ctx,
+        number,
+        (x, y, size, size),
+        (text_x, text_y, text_width, NUMBER_HEIGHT),
     )
 
 
-def draw_tick(ctx):
-    """Signed: a ring closes and a tick is drawn in it"""
-    if not moves():
-        return
-    x = ctx.display.width() // 2
-    y = ctx.display.height() // 2 - TICK_RADIUS // 2
-    # the tick's three corners, from the middle of the ring
-    start, corner, end = (-17, 1), (-5, 13), (18, -11)
-    ring_frames = TICK_FRAMES // 2
-    short_frames = ring_frames + (TICK_FRAMES - ring_frames) // 3
+def draw_tick(ctx, number, y, label):
+    """Signed: the bits of a number, given as bytes, become a tick with its
+    top at y, with a label below it. Returns where the label ends."""
+    size = lcd.gather_size("signed")
+    width = ctx.display.width()
+    x = (width - size) // 2
+    label_x = (width - lcd.text_width(label, lcd.FONT_TITLE)) // 2
+    label_y = y + size + 26
+
+    def draw_label(part, whole):
+        # it comes up as the last bits land
+        part = max(0, 3 * part - 2 * whole)
+        ink = mix(style_p4.BG, style_p4.TEXT, part, whole)
+        lcd.text(label_x, label_y, label, ink, lcd.FONT_TITLE)
+
     fade()
     ctx.display.clear()
-    for frame in range(1, TICK_FRAMES + 1):
+    if moves():
+        _gather(ctx, "signed", number, (x, y), style_p4.SIGNED, draw_label)
+    else:
+        colors = (style_p4.BG, style_p4.SIGNED, style_p4.TEXT)
+        lcd.gather(x, y, "signed", lcd.GATHER_END, number, *colors)
+        draw_label(1, 1)
+    return label_y + 12
+
+
+def rest():
+    """What was drawn last stays for a moment"""
+    time.sleep_ms(SIGNED_REST_MS)
+
+
+def appear(ctx, draw):
+    """Something comes up out of the background: draw(shade) draws it, with
+    shade(color) giving each of its colours as it is at that moment"""
+    frames = APPEAR_FRAMES if moves() else 1
+    for frame in range(1, frames + 1):
         lcd.hold()
         try:
-            if frame <= ring_frames:
-                lcd.arc(
-                    x, y, TICK_RADIUS, 4, 0, 360 * frame // ring_frames, style_p4.CHARGE
-                )
-            else:
-                # drawn again whole each time, so its edges stay smooth
-                lcd.fill_rectangle(x - 24, y - 20, 50, 42, style_p4.BG)
-                part = min(frame, short_frames) - ring_frames
-                _part_of_line(x, y, start, corner, part, short_frames - ring_frames)
-                if frame > short_frames:
-                    part = frame - short_frames
-                    _part_of_line(x, y, corner, end, part, TICK_FRAMES - short_frames)
+            # pylint: disable=cell-var-from-loop
+            draw(lambda color: mix(style_p4.BG, color, frame, frames))
         finally:
             lcd.show()
         ctx.input.wdt_feed_inc_entropy()
         time.sleep_ms(FRAME_MS)
-    time.sleep_ms(TICK_REST_MS)
 
 
 SCAN_RING = 24  # its radius

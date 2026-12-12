@@ -62,6 +62,7 @@ class PSBTSigner:
         self.policy = None
         self.is_b64_file = False
         self.distant_paths = []
+        self.spend_amount = 0
 
         # Parse the PSBT
         if psbt_filename:
@@ -454,6 +455,7 @@ class PSBTSigner:
                 + "\n\n"
             )
 
+        self.spend_amount = spend_amount
         out_amount = self_amount + change_amount + spend_amount
         resume_fee_str, _ = self._get_resume_fee(
             inp_amount, out_amount, output_policy_count

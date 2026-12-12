@@ -283,7 +283,7 @@ class Home(Page):
 
         if index == 1:  # Sign to QR code
             signer.sign()
-            self.signed_tick()
+            self.signed_page(signer)
             signed_psbt, qr_format = signer.psbt_qr()
 
             # memory management
@@ -305,7 +305,7 @@ class Home(Page):
 
         # index == 2: Sign to SD card
         signer.sign(trim=False)
-        self.signed_tick()
+        self.signed_page(signer)
         psbt_filename = self._format_psbt_file_extension(psbt_filename)
         gc.collect()
 

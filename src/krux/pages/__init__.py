@@ -139,12 +139,13 @@ class Page:
         """Flashes text centered on the display for duration ms"""
         self.flash_text(text, theme.error_color)
 
-    def signed_tick(self):
-        """The P4 boards draw a tick once a signature is made"""
+    def signed_page(self, signer=None):
+        """The P4 boards draw a tick once a signature is made, and tell which
+        transaction it is for"""
         if kboard.is_p4:
-            from krux.motion_p4 import draw_tick
+            from krux.pages_p4 import signed_page
 
-            draw_tick(self.ctx)
+            signed_page(self.ctx, signer)
 
     def flash_success(self, text, duration=FLASH_MSG_TIME, highlight_prefix=""):
         """Flashes success text centered on the display for duration ms"""

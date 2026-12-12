@@ -19,8 +19,6 @@ from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
 SIZES = (14, 17, 20, 22)
-# The fingerprint is also shown large when a wallet is loaded.
-LARGE = {"fingerprint": (72,)}
 # The look draws the icons with a thinner line than their files carry.
 STROKE = "1.75"
 
@@ -46,7 +44,7 @@ def main():
     for path in files:
         name, svg = path.stem, path.read_text()
         ident = name.replace("-", "_")
-        for size in SIZES + LARGE.get(name, ()):
+        for size in SIZES:
             data = coverage(svg, size)
             assert any(data), name
             out.append("static const uint8_t %s_%d[] = {" % (ident, size))

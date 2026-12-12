@@ -275,3 +275,98 @@ def test_data_stays_a_text_on_other_boards(mocker, amigo):
     from krux.pages import Page
 
     assert Page(mocker.MagicMock()).as_data("correct horse") == "correct horse"
+
+
+TXID = "963a4efb4b74cf43965b74a2ec8eb7e023778c043cf69a7cd47cf7bb0267b14f"
+
+
+def signer_of(mocker, script_type, amount):
+    txid = bytes.fromhex(TXID)
+    signer = mocker.MagicMock(policy={"type": script_type}, spend_amount=amount)
+    signer.psbt.tx.txid.return_value = txid
+    return signer
+
+
+@pytest.mark.parametrize("script_type", ["p2wpkh", "p2wsh", "p2tr"])
+def test_signed_page_shows_the_amount_and_the_id(mocker, page, script_type):
+    import sys
+    from krux import pages_p4
+
+    lcd = sys.modules["lcd"]
+    lcd.draw_string.reset_mock()
+    lcd.text.reset_mock()
+    with pytest.raises(Left):
+        pages_p4.signed_page(page, signer_of(mocker, script_type, 60000))
+    texts = written()
+    assert "Signed" in texts and "Transaction ID" in texts
+    assert "₿\u20090.00\u2009060\u2009000" in texts
+    groups = [call.args[2] for call in lcd.draw_string.call_args_list][-16:]
+    assert "".join(groups) == TXID
+
+
+@pytest.mark.parametrize("script_type", ["p2pkh", "p2sh", "p2sh-p2wpkh", "p2sh-p2wsh"])
+def test_signed_page_leaves_out_an_id_that_is_not_final(mocker, page, script_type):
+    import sys
+    from krux import pages_p4
+
+    sys.modules["lcd"].text.reset_mock()
+    with pytest.raises(Left):
+        pages_p4.signed_page(page, signer_of(mocker, script_type, 0))
+    texts = written()
+    assert "Signed" in texts and "Transaction ID" not in texts
+    assert not [text for text in texts if "₿" in text]
+
+
+def test_signed_message_does_not_wait(page):
+    from krux import pages_p4
+
+    pages_p4.signed_page(page)
+    page.input.wait_for_button.assert_not_called()
+
+
+def spending(key, nested):
+    """A transaction that spends one output of the key's first address"""
+    from embit import script
+    from embit.psbt import PSBT, DerivationPath
+    from embit.transaction import Transaction, TransactionInput, TransactionOutput
+
+    pub = key.root.derive(key.derivation + "/0/0").get_public_key()
+    program = script.p2wpkh(pub)
+    owned = script.p2sh(program) if nested else program
+    vin = [TransactionInput(b"\x11" * 32, 0)]
+    away = script.Script(b"\x00\x14" + b"\x22" * 20)
+    psbt = PSBT(Transaction(vin=vin, vout=[TransactionOutput(60000, away)]))
+    psbt.inputs[0].witness_utxo = TransactionOutput(61000, owned)
+    if nested:
+        psbt.inputs[0].redeem_script = program
+    path = [index + 2**31 for index in (49 if nested else 84, 0, 0)] + [0, 0]
+    psbt.inputs[0].bip32_derivations[pub] = DerivationPath(key.fingerprint, path)
+    return psbt
+
+
+def test_the_id_shown_is_that_of_the_finished_transaction(mocker, p4_ws35):
+    """A real signature: what the page shows before the transaction is put
+    together is the ID it has afterwards"""
+    from embit.finalizer import finalize_psbt
+    from embit.networks import NETWORKS
+    from krux.key import Key, TYPE_SINGLESIG, P2WPKH, P2SH_P2WPKH
+    from krux.pages_p4 import final_txid
+    from krux.psbt import PSBTSigner
+    from krux.qr import FORMAT_NONE
+    from krux.wallet import Wallet
+
+    words = "abandon " * 11 + "about"
+    for script_type in (P2WPKH, P2SH_P2WPKH):
+        key = Key(words, TYPE_SINGLESIG, NETWORKS["main"], script_type=script_type)
+        psbt = spending(key, script_type != P2WPKH)
+        signer = PSBTSigner(Wallet(key), psbt.serialize(), FORMAT_NONE)
+        signer.outputs()
+        signer.sign()
+        final = finalize_psbt(signer.psbt).txid()
+        assert signer.spend_amount == 60000
+        if script_type == P2WPKH:
+            assert final_txid(signer) == final
+        else:
+            # it changed, which is why it is not shown
+            assert final_txid(signer) is None
+            assert signer.psbt.tx.txid() != final

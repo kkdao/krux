@@ -32,6 +32,7 @@ static lv_obj_t *s_cover;
 static lv_image_dsc_t s_picture;
 static uint8_t *s_old;
 static fade_t s_fade;
+static bool s_kept;         // s_old is a copy made by motion_keep()
 static bool s_drawn;        // something was drawn on the new page
 static uint32_t s_since;    // when this part of the fade began
 static uint32_t s_last;     // when the new page was last drawn on
@@ -71,6 +72,7 @@ void motion_fade(void) {
         return;
     }
     memcpy(s_old, s_pixels, s_size);
+    s_kept = false;
     // The copy shows what is on the glass already, so nothing is sent.
     lv_display_t *disp = lv_obj_get_display(s_canvas);
     lv_display_enable_invalidation(disp, false);
@@ -106,6 +108,19 @@ static void fade_end(void) {
     lv_obj_add_flag(s_cover, LV_OBJ_FLAG_HIDDEN);
     memset(s_old, 0, s_size);
     s_fade = REST;
+}
+
+bool motion_keep(void) {
+    if (!s_old || s_fade != REST) {
+        return false;
+    }
+    memcpy(s_old, s_pixels, s_size);
+    s_kept = true;
+    return true;
+}
+
+const uint16_t *motion_kept(void) {
+    return s_kept ? (const uint16_t *)s_old : NULL;
 }
 
 void motion_light(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius, lv_color_t color) {

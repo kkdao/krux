@@ -122,7 +122,7 @@ def use_theme(name):
     # pylint: disable=W0601
     global BG, CARD, LINE, TEXT, DIM, CHEVRON, OFF, MAIN_TEXT, RED_TEXT
     global RED_LINE, PILL_BG, PILL_TEXT, HIGHLIGHT, BATTERY, CHARGE, ACCENT, EDGE
-    global PATH, NUMBER
+    global PATH, NUMBER, SIGNED
     (
         BG,
         CARD,
@@ -143,6 +143,10 @@ def use_theme(name):
         LIGHT if name == ThemeSettings.LIGHT_THEME_NAME else DARK
     )
     ACCENT, EDGE, PATH, NUMBER = ACCENTS[name]
+    # the tick once something is signed is in the colour of a theme that has
+    # one, and else in that of a fingerprint
+    plain = (ThemeSettings.DARK_THEME_NAME, ThemeSettings.LIGHT_THEME_NAME)
+    SIGNED = HIGHLIGHT if name in plain else ACCENT
 
 
 use_theme(ThemeSettings.DARK_THEME_NAME)
@@ -289,17 +293,22 @@ def draw_fingerprint(x, middle, number):
     lcd.text(x + FINGERPRINT_LEAD, middle, number, HIGHLIGHT, lcd.FONT_DATA)
 
 
+def top_bar_fingerprint_x(ctx):
+    """Where the fingerprint starts in the top bar, after a test network"""
+    if ctx.wallet.key.network["name"] == "Testnet":
+        return MARGIN + lcd.text_width("Testnet", lcd.FONT_SMALL) + 12 + 8
+    return MARGIN
+
+
 def draw_top_bar(ctx):
     """The bar along the top: network and fingerprint of the loaded wallet
     on the left, the battery on the right"""
     middle = TOP_BAR // 2
     if ctx.is_logged_in():
-        x = MARGIN
-        if ctx.wallet.key.network["name"] == "Testnet":
-            width = lcd.text_width("Testnet", lcd.FONT_SMALL) + 12
-            lcd.box(x, middle - 8, width, 16, 5, PILL_BG)
-            lcd.text(x + 6, middle, "Testnet", PILL_TEXT, lcd.FONT_SMALL)
-            x += width + 8
+        x = top_bar_fingerprint_x(ctx)
+        if x > MARGIN:
+            lcd.box(MARGIN, middle - 8, x - 8 - MARGIN, 16, 5, PILL_BG)
+            lcd.text(MARGIN + 6, middle, "Testnet", PILL_TEXT, lcd.FONT_SMALL)
         draw_fingerprint(x, middle, ctx.wallet.key.fingerprint_hex_str())
     if kboard.has_battery and ctx.power_manager is not None:
         charge = ctx.power_manager.battery_charge_remaining()
