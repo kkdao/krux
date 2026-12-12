@@ -7,3 +7,6 @@
 [submodule "firmware/MaixPy"]
 	path = firmware/MaixPy
 	url = ../../selfcustody/MaixPy
+[submodule "firmware/esp32p4/micropython"]
+	path = firmware/esp32p4/micropython
+	url = https://github.com/micropython/micropython

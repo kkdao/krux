@@ -1,0 +1,237 @@
+diff --git a/extmod/moddeflate.c b/extmod/moddeflate.c
+index 920b898b2..3c50dfb36 100644
+--- a/extmod/moddeflate.c
++++ b/extmod/moddeflate.c
+@@ -56,12 +56,19 @@ typedef enum {
+ 
+ // This is used when the wbits is unset in the DeflateIO constructor. Default
+ // to the smallest window size (faster compression, less RAM usage, etc).
+-const int DEFLATEIO_DEFAULT_WBITS = 8;
++// Krux: 10, as in the MicroPython Krux runs on its K210 boards, so both
++// read what the other wrote.
++const int DEFLATEIO_DEFAULT_WBITS = 10;
++
++// Krux: the most one stream may decompress to, so a small input cannot
++// fill the memory. The same limit as on the K210 boards.
++#define DEFLATEIO_MAX_DECOMPRESSED_SIZE (100 * 1024)
+ 
+ typedef struct {
+     void *window;
+     uzlib_uncomp_t decomp;
+     bool eof;
++    size_t total_out;
+ } mp_obj_deflateio_read_t;
+ 
+ #if MICROPY_PY_DEFLATE_COMPRESS
+@@ -112,6 +119,7 @@ static bool deflateio_init_read(mp_obj_deflateio_t *self) {
+     self->read->decomp.source_read_data = self;
+     self->read->decomp.source_read_cb = deflateio_read_stream;
+     self->read->eof = false;
++    self->read->total_out = 0;
+ 
+     // Don't modify self->window_bits as it may also be used for write.
+     int wbits = self->window_bits;
+@@ -222,8 +230,10 @@ static mp_obj_t deflateio_make_new(const mp_obj_type_t *type, size_t n_args, siz
+     // args: stream, format=NONE, wbits=0, close=False
+     mp_arg_check_num(n_args, n_kw, 1, 4, false);
+ 
+-    mp_int_t format = n_args > 1 ? mp_obj_get_int(args_in[1]) : DEFLATEIO_FORMAT_AUTO;
+-    mp_int_t wbits = n_args > 2 ? mp_obj_get_int(args_in[2]) : 0;
++    // Krux: a stream with no header and a 10 bit window unless told
++    // otherwise, as on the K210 boards.
++    mp_int_t format = n_args > 1 ? mp_obj_get_int(args_in[1]) : DEFLATEIO_FORMAT_RAW;
++    mp_int_t wbits = n_args > 2 ? mp_obj_get_int(args_in[2]) : DEFLATEIO_DEFAULT_WBITS;
+ 
+     if (format < DEFLATEIO_FORMAT_MIN || format > DEFLATEIO_FORMAT_MAX) {
+         mp_raise_ValueError(MP_ERROR_TEXT("format"));
+@@ -257,6 +267,19 @@ static mp_uint_t deflateio_read(mp_obj_t o_in, void *buf, mp_uint_t size, int *e
+         return 0;
+     }
+ 
++    // Krux: no read takes the stream's output past the limit, and a read
++    // once it is reached fails.
++    size_t remaining = 0;
++    if (self->read->total_out < DEFLATEIO_MAX_DECOMPRESSED_SIZE) {
++        remaining = DEFLATEIO_MAX_DECOMPRESSED_SIZE - self->read->total_out;
++    }
++    if (size > remaining) {
++        if (remaining == 0) {
++            mp_raise_ValueError(MP_ERROR_TEXT("decompressed data exceeds size limit"));
++        }
++        size = remaining;
++    }
++
+     self->read->decomp.dest = buf;
+     self->read->decomp.dest_limit = (uint8_t *)buf + size;
+     int st = uzlib_uncompress_chksum(&self->read->decomp);
+@@ -268,7 +291,9 @@ static mp_uint_t deflateio_read(mp_obj_t o_in, void *buf, mp_uint_t size, int *e
+         *errcode = MP_EINVAL;
+         return MP_STREAM_ERROR;
+     }
+-    return self->read->decomp.dest - (uint8_t *)buf;
++    mp_uint_t bytes_read = self->read->decomp.dest - (uint8_t *)buf;
++    self->read->total_out += bytes_read;
++    return bytes_read;
+ }
+ 
+ #if MICROPY_PY_DEFLATE_COMPRESS
+diff --git a/ports/esp32/esp32_common.cmake b/ports/esp32/esp32_common.cmake
+index 058e1284f..952bc539d 100644
+--- a/ports/esp32/esp32_common.cmake
++++ b/ports/esp32/esp32_common.cmake
+@@ -253,6 +253,32 @@ if (UPDATE_SUBMODULES)
+     unset(MICROPY_INC_CORE)
+ endif()
+ 
++# Krux: the board files drive the panel through esp_lcd.
++list(APPEND IDF_COMPONENTS esp_lcd)
++
++# Krux: a signer has no radio. With KRUX_NO_NETWORK set in the environment
++# the network sources and the ESP-IDF network components are left out. It
++# is an environment variable because ESP-IDF first reads this file in
++# script mode, where -D values and the board's cmake file are not visible.
++if(DEFINED ENV{KRUX_NO_NETWORK})
++    set(KRUX_DROP_SOURCES
++        network_common.c
++        network_lan.c
++        network_ppp.c
++        network_wlan.c
++        network_wlan_csi.c
++        mpnimbleport.c
++        modsocket.c
++        lwip_patch.c
++        modespnow.c
++        ppp_set_auth.c
++    )
++    list(TRANSFORM KRUX_DROP_SOURCES PREPEND ${MICROPY_PORT_DIR}/)
++    list(REMOVE_ITEM MICROPY_SOURCE_PORT ${KRUX_DROP_SOURCES})
++    list(REMOVE_ITEM MICROPY_SOURCE_QSTR ${KRUX_DROP_SOURCES})
++    list(REMOVE_ITEM IDF_COMPONENTS bt esp_eth esp_netif esp_wifi lwip wpa_supplicant)
++endif()
++
+ # Register the main IDF component.
+ idf_component_register(
+     SRCS
+@@ -320,9 +346,11 @@ idf_build_get_property(idf_compile_definitions COMPILE_DEFINITIONS)
+ target_compile_definitions(usermod INTERFACE ${idf_compile_definitions})
+ 
+ # Additional include directories needed for private NimBLE headers.
++if(NOT DEFINED ENV{KRUX_NO_NETWORK})
+ target_include_directories(${MICROPY_TARGET} PUBLIC
+     ${IDF_PATH}/components/bt/host/nimble/nimble
+ )
++endif()
+ 
+ # Add additional extmod and usermod components.
+ if (MICROPY_PY_BTREE)
+@@ -334,12 +362,15 @@ target_link_libraries(${MICROPY_TARGET} usermod)
+ # Extra linker options
+ # (when wrap symbols are in standalone files, --undefined ensures
+ # the linker doesn't skip that file.)
++if(NOT DEFINED ENV{KRUX_NO_NETWORK})
+ target_link_options(${MICROPY_TARGET} PUBLIC
+   # Patch LWIP memory pool allocators (see lwip_patch.c)
+   -Wl,--undefined=memp_malloc
+   -Wl,--wrap=memp_malloc
+   -Wl,--wrap=memp_free
+-
++)
++endif()
++target_link_options(${MICROPY_TARGET} PUBLIC
+   # Enable the panic handler wrapper
+   -Wl,--undefined=esp_panic_handler
+   -Wl,--wrap=esp_panic_handler
+diff --git a/ports/esp32/main/idf_component.yml b/ports/esp32/main/idf_component.yml
+index 718552122..042dca41f 100644
+--- a/ports/esp32/main/idf_component.yml
++++ b/ports/esp32/main/idf_component.yml
+@@ -1,7 +1,4 @@
+ dependencies:
+-  # holding off on updating mdns as newer versions have higher
+-  # resource usage
+-  espressif/mdns: "~1.3.0"
+   espressif/tinyusb:
+     rules:
+       - if: "target in [esp32s2, esp32s3, esp32p4]"
+@@ -9,43 +6,43 @@ dependencies:
+     # Can be removed once fix is released in espressif/tinyusb
+     git: https://github.com/micropython/tinyusb-espressif.git
+     version: cherrypick/dwc2_zlp_fix
+-  # esp_hosted / esp_wifi_remote: pinned to the versions that build against
+-  # both IDF v5.x and v6.x (older 0.15.x / 2.7.x don't build against IDF v6,
+-  # the wifi_remote sources for v6.1 are only in 1.6.0+).
+-  espressif/esp_hosted:
+-    version: "2.13.1"
+-    rules:
+-      - if: "target == esp32p4"
+-  espressif/esp_wifi_remote:
+-    version: "1.6.5"
+-    rules:
+-      - if: "target == esp32p4"
+-  espressif/lan867x:
+-    version: "~1.0.0"
+-    rules:
+-      - if: "target == esp32"
+-  # Ethernet PHY drivers that moved out of ESP-IDF core in v6.0. Every
+-  # registry version of these requires idf >= 6.0, so gate on idf_version to
+-  # keep the 5.x lockfiles resolving without them.
+-  espressif/ip101:
+-    version: "~1.0.0"
+-    rules:
+-      - if: "idf_version >= 6.0 && target in [esp32, esp32p4]"
+-  espressif/lan87xx:
+-    version: "~1.0.0"
+-    rules:
+-      - if: "idf_version >= 6.0 && target in [esp32, esp32p4]"
+-  espressif/rtl8201:
+-    version: "~1.0.0"
+-    rules:
+-      - if: "idf_version >= 6.0 && target in [esp32, esp32p4]"
+-  espressif/dp83848:
+-    version: "~1.0.0"
+-    rules:
+-      - if: "idf_version >= 6.0 && target in [esp32, esp32p4]"
+-  espressif/ksz80xx:
+-    version: "~1.0.0"
+-    rules:
+-      - if: "idf_version >= 6.0 && target in [esp32, esp32p4]"
++  # Krux: LVGL and the panel driver, at the versions kiss-signer locks.
++  lvgl/lvgl:
++    version: "==9.5.0"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/esp_lcd_st7796:
++    version: "==1.4.0"
++    rules:
++      - if: "target in [esp32p4]"
++  # Krux: the camera, at the versions kiss-signer locks.
++  espressif/esp_video:
++    version: "==2.3.0"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/esp_cam_sensor:
++    version: "==2.3.0"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/esp_sccb_intf:
++    version: "==0.0.8"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/esp_ipa:
++    version: "==2.2.0~1"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/esp_h264:
++    version: "==1.3.0"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/usb:
++    version: "==1.4.1"
++    rules:
++      - if: "target in [esp32p4]"
++  espressif/usb_host_uvc:
++    version: "==2.5.1"
++    rules:
++      - if: "target in [esp32p4]"
+   idf:
+     version: ">=5.3.0"

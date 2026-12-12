@@ -1,0 +1,43 @@
+# Krux's lcd module for the ESP32-P4 boards, with the board file it draws
+# through. KRUX_BOARD is set in the board's mpconfigboard.cmake.
+add_library(usermod_krux_lcd INTERFACE)
+
+get_filename_component(KRUX_BOARD_SRC
+    ${CMAKE_CURRENT_LIST_DIR}/../../../components/krux_board ABSOLUTE)
+
+string(TOLOWER "${KRUX_BOARD}" KRUX_BOARD_LOWER)
+
+# The fonts made by firmware/esp32p4/fonts/gen_fonts.sh, compiled as they
+# were written. LV_LVGL_H_INCLUDE_SIMPLE below is for them.
+get_filename_component(KRUX_FONTS
+    ${CMAKE_CURRENT_LIST_DIR}/../../../fonts/out ABSOLUTE)
+
+target_sources(usermod_krux_lcd INTERFACE
+    ${CMAKE_CURRENT_LIST_DIR}/lcd.c
+    ${KRUX_FONTS}/krux_mono20.c
+    ${KRUX_FONTS}/krux_hero26.c
+    ${KRUX_FONTS}/krux_title16.c
+    ${KRUX_FONTS}/krux_label14.c
+    ${KRUX_FONTS}/krux_sub12.c
+    ${KRUX_FONTS}/krux_small11.c
+    ${KRUX_FONTS}/krux_data13.c
+    ${CMAKE_CURRENT_LIST_DIR}/../../../icons/out/krux_icons.c
+    ${KRUX_BOARD_SRC}/board_${KRUX_BOARD_LOWER}.c
+    ${KRUX_BOARD_SRC}/board_startup.c
+)
+
+target_include_directories(usermod_krux_lcd INTERFACE
+    ${KRUX_BOARD_SRC}
+    ${CMAKE_CURRENT_LIST_DIR}/../../../icons/out
+)
+
+target_compile_definitions(usermod_krux_lcd INTERFACE
+    KRUX_BOARD_${KRUX_BOARD}=1
+    LV_LVGL_H_INCLUDE_SIMPLE=1
+)
+
+# MicroPython's pass that collects module and string names preprocesses the
+# same sources without a user module's own definitions, so it is told too.
+list(APPEND MICROPY_CPP_DEF_EXTRA KRUX_BOARD_${KRUX_BOARD}=1 LV_LVGL_H_INCLUDE_SIMPLE=1)
+
+target_link_libraries(usermod INTERFACE usermod_krux_lcd)

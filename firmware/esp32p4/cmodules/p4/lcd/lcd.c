@@ -1,0 +1,981 @@
+// Krux's `lcd` module on the ESP32-P4 boards.
+//
+// It answers the calls Krux makes on MaixPy's `lcd` (py_lcd.c there), with
+// the same arguments and the same pixels where a page counts on them.
+// Every call draws onto one full screen canvas in the large memory. LVGL
+// draws the text and the rounded shapes and sends what changed to the
+// panel from a task of its own. One mutex is taken by that task and by
+// every call here.
+//
+// What follows MaixPy on purpose:
+//  - colours are RGB565 with the two bytes swapped (RED is 0x00F8), which
+//    is how Krux's themes hold them
+//  - text sits in cells, 12 by 24 pixels, 24 wide for the glyphs MaixPy
+//    calls wide, and draw_string paints the cells' background first
+//  - a line stops one pixel short of its end point and fill_rectangle
+//    covers exactly w by h pixels
+//
+// Not here yet: display() for camera frames and images, which comes with
+// the `image` module, and drawing while turned to landscape.
+#include <string.h>
+
+#include "py/obj.h"
+#include "py/runtime.h"
+
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "lvgl.h"
+
+#include "krux_board.h"
+#include "krux_icons.h"
+
+// The handler task's stack. It renders the canvas into the display's
+// buffers, never a page.
+#define LV_TASK_STACK (16 * 1024)
+
+// The text cell, and the range MaixPy's font code calls wide.
+#define CELL_W 12
+#define CELL_H 24
+#define WIDE_W (2 * CELL_W)
+#define WIDE_MIN 0x3000
+#define WIDE_MAX 0xFFEF
+
+// MaixPy's colour names, bytes swapped as it has them.
+#define C_BLACK 0x0000
+#define C_RED 0x00F8
+#define C_WHITE 0xFFFF
+
+// JetBrains Mono at size 20, which advances 12 pixels a glyph. Its line is
+// 26 pixels high, so a row is drawn one pixel up and cut to the cell.
+extern const lv_font_t krux_mono20;
+// The new look's fonts: Inter in five sizes, and JetBrains Mono for data.
+extern const lv_font_t krux_hero26, krux_title16, krux_label14, krux_sub12, krux_small11, krux_data13;
+#define FONT_Y_SHIFT (-1)
+
+#define SCR_W KRUX_SCREEN_W
+#define SCR_H KRUX_SCREEN_H
+
+static SemaphoreHandle_t s_lock;
+static lv_obj_t *s_canvas;
+static uint16_t *s_pixels;
+static mp_int_t s_rotation = 1;  // 1 and 3 are upright, 0 and 2 on the side
+static bool s_mirror;
+
+static void lock(void) {
+    xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+}
+
+static void unlock(void) {
+    xSemaphoreGiveRecursive(s_lock);
+}
+
+static void lv_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        lock();
+        uint32_t ms = lv_timer_handler();
+        unlock();
+        if (ms > 30) {
+            ms = 30;  // also covers LV_NO_TIMER_READY
+        }
+        TickType_t ticks = pdMS_TO_TICKS(ms);
+        vTaskDelay(ticks ? ticks : 1);
+    }
+}
+
+static void need_init(void) {
+    if (!s_canvas) {
+        mp_raise_msg(&mp_type_ValueError, MP_ERROR_TEXT("not init"));
+    }
+}
+
+// ---- colours ----
+
+// Krux's colour to the canvas's own pixel, and back.
+static inline uint16_t pixel_of(mp_int_t c) {
+    uint16_t v = (uint16_t)c;
+    return (uint16_t)((v << 8) | (v >> 8));
+}
+
+static lv_color_t lv_color_of(mp_int_t c) {
+    uint16_t p = pixel_of(c);
+    uint8_t r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
+    return lv_color_make((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2));
+}
+
+// ---- pixels, written straight into the canvas ----
+
+// Cuts a box to the screen. False when nothing of it is left.
+static bool clip(mp_int_t *x0, mp_int_t *y0, mp_int_t *x1, mp_int_t *y1) {
+    if (*x0 < 0) {
+        *x0 = 0;
+    }
+    if (*y0 < 0) {
+        *y0 = 0;
+    }
+    if (*x1 > SCR_W - 1) {
+        *x1 = SCR_W - 1;
+    }
+    if (*y1 > SCR_H - 1) {
+        *y1 = SCR_H - 1;
+    }
+    return *x0 <= *x1 && *y0 <= *y1;
+}
+
+// Tells LVGL which part of the canvas changed. Both corners are inside.
+static void changed(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1) {
+    if (!clip(&x0, &y0, &x1, &y1)) {
+        return;
+    }
+    lv_area_t area = {x0, y0, x1, y1};
+    lv_obj_invalidate_area(s_canvas, &area);
+}
+
+// Fills the box from x0, y0 to x1, y1, both corners inside it. Does not
+// tell LVGL, the caller does that once for all it drew.
+static void fill_box(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_t pixel) {
+    if (!clip(&x0, &y0, &x1, &y1)) {
+        return;
+    }
+    for (mp_int_t y = y0; y <= y1; y++) {
+        uint16_t *row = s_pixels + y * SCR_W;
+        for (mp_int_t x = x0; x <= x1; x++) {
+            row[x] = pixel;
+        }
+    }
+}
+
+static inline void put(mp_int_t x, mp_int_t y, uint16_t pixel) {
+    if (x >= 0 && y >= 0 && x < SCR_W && y < SCR_H) {
+        s_pixels[y * SCR_W + x] = pixel;
+    }
+}
+
+// A line as MaixPy draws it: a level or upright one stops one pixel short
+// of its end. MaixPy draws no slanted line at all, here it is drawn whole.
+static void line(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_t pixel) {
+    if (x0 == x1 && y0 == y1) {
+        return;
+    }
+    if (y0 == y1) {
+        if (x1 < x0) {
+            mp_int_t t = x0;
+            x0 = x1;
+            x1 = t;
+        }
+        fill_box(x0, y0, x1 - 1, y0, pixel);
+        return;
+    }
+    if (x0 == x1) {
+        if (y1 < y0) {
+            mp_int_t t = y0;
+            y0 = y1;
+            y1 = t;
+        }
+        fill_box(x0, y0, x0, y1 - 1, pixel);
+        return;
+    }
+    mp_int_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+    mp_int_t dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
+    mp_int_t err = dx + dy;
+    // an end far off the screen must not keep this loop busy
+    for (mp_int_t steps = 0; steps < 4 * (SCR_W + SCR_H); steps++) {
+        put(x0, y0, pixel);
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+        mp_int_t e2 = 2 * err;
+        if (e2 >= dy) {
+            err += dy;
+            x0 += sx;
+        }
+        if (e2 <= dx) {
+            err += dx;
+            y0 += sy;
+        }
+    }
+}
+
+// ---- LVGL draws ----
+
+// Starts a draw on the canvas, cut to the box given and to the screen.
+// False when the box is off the screen, and then nothing was started.
+static bool layer_begin(lv_layer_t *layer, mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1) {
+    if (!clip(&x0, &y0, &x1, &y1)) {
+        return false;
+    }
+    lv_canvas_init_layer(s_canvas, layer);
+    lv_area_t area = {x0, y0, x1, y1};
+    layer->_clip_area = area;
+    return true;
+}
+
+// Carries the draw out, here in the caller's thread. LVGL would mark the
+// whole canvas as changed, which on the SPI panel means sending all of it,
+// so only the box given is marked.
+static void layer_end(lv_layer_t *layer, mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1) {
+    lv_display_t *disp = lv_obj_get_display(s_canvas);
+    lv_display_enable_invalidation(disp, false);
+    lv_canvas_finish_layer(s_canvas, layer);
+    lv_display_enable_invalidation(disp, true);
+    changed(x0, y0, x1, y1);
+}
+
+// ---- text ----
+
+// The next code point of a UTF-8 string, 0 at its end. Bytes that are not
+// UTF-8 come out as U+FFFD, one a byte.
+static uint32_t utf8_next(const uint8_t **s) {
+    const uint8_t *p = *s;
+    uint32_t c = *p;
+    if (c == 0) {
+        return 0;
+    }
+    p++;
+    int more = 0;
+    if (c >= 0xf0 && c < 0xf8) {
+        c &= 0x07;
+        more = 3;
+    } else if (c >= 0xe0) {
+        c = c >= 0xf8 ? 0xfffd : c & 0x0f;
+        more = c == 0xfffd ? 0 : 2;
+    } else if (c >= 0xc0) {
+        c &= 0x1f;
+        more = 1;
+    } else if (c >= 0x80) {
+        c = 0xfffd;
+    }
+    while (more-- > 0) {
+        if ((*p & 0xc0) != 0x80) {
+            c = 0xfffd;
+            break;
+        }
+        c = (c << 6) | (*p++ & 0x3f);
+    }
+    *s = p;
+    return c;
+}
+
+static inline bool is_wide(uint32_t c) {
+    return c >= WIDE_MIN && c <= WIDE_MAX;
+}
+
+static mp_int_t text_width(const char *text) {
+    const uint8_t *s = (const uint8_t *)text;
+    mp_int_t w = 0;
+    for (uint32_t c; (c = utf8_next(&s)) != 0;) {
+        w += is_wide(c) ? WIDE_W : CELL_W;
+    }
+    return w;
+}
+
+// The glyph drawn for a code point. Spaces of other widths are a space,
+// since every cell is the same width, and so is anything LVGL would treat
+// as a line end. The few symbols the font has no glyph for get the nearest
+// one it has.
+static uint32_t glyph_for(uint32_t c) {
+    if (c < 0x20 || c == 0x7f || c == 0xa0 || c == 0x2009 || c == 0x202f) {
+        return ' ';
+    }
+    if (c == 0x2011) {
+        return '-';
+    }
+    return c;
+}
+
+static size_t utf8_put(char *out, uint32_t c) {
+    if (c < 0x80) {
+        out[0] = (char)c;
+        return 1;
+    }
+    if (c < 0x800) {
+        out[0] = (char)(0xc0 | (c >> 6));
+        out[1] = (char)(0x80 | (c & 0x3f));
+        return 2;
+    }
+    if (c < 0x10000) {
+        out[0] = (char)(0xe0 | (c >> 12));
+        out[1] = (char)(0x80 | ((c >> 6) & 0x3f));
+        out[2] = (char)(0x80 | (c & 0x3f));
+        return 3;
+    }
+    out[0] = (char)(0xf0 | (c >> 18));
+    out[1] = (char)(0x80 | ((c >> 12) & 0x3f));
+    out[2] = (char)(0x80 | ((c >> 6) & 0x3f));
+    out[3] = (char)(0x80 | (c & 0x3f));
+    return 4;
+}
+
+// Hands LVGL one run of text whose glyphs are all one cell wide.
+static void draw_run(lv_layer_t *layer, mp_int_t x, mp_int_t y, const char *run, mp_int_t cells,
+    mp_int_t cell_w, lv_color_t color) {
+    lv_draw_label_dsc_t dsc;
+    lv_draw_label_dsc_init(&dsc);
+    dsc.color = color;
+    dsc.font = &krux_mono20;
+    dsc.text = run;
+    dsc.text_local = 1;  // LVGL keeps a copy, the draw happens later
+    dsc.flag = LV_TEXT_FLAG_EXPAND;  // never wrap
+    lv_area_t area = {x, y + FONT_Y_SHIFT, x + cells * cell_w - 1,
+                      y + FONT_Y_SHIFT + lv_font_get_line_height(&krux_mono20) - 1};
+    lv_draw_label(layer, &dsc, &area);
+}
+
+// draw_string(x, y, text, color=RED, bg=BLACK)
+static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    const char *text = mp_obj_str_get_str(args[2]);
+    mp_int_t fg = n_args > 3 ? mp_obj_get_int(args[3]) : C_RED;
+    mp_int_t bg = n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK;
+    mp_int_t width = text_width(text);
+    if (width == 0) {
+        return mp_const_none;
+    }
+    lv_color_t color = lv_color_of(fg);
+    lock();
+    fill_box(x, y, x + width - 1, y + CELL_H - 1, pixel_of(bg));
+    lv_layer_t layer;
+    if (!layer_begin(&layer, x, y, x + width - 1, y + CELL_H - 1)) {
+        unlock();
+        return mp_const_none;
+    }
+    // runs of one cell glyphs go to LVGL together, a wide glyph on its own
+    char run[96];
+    size_t len = 0;
+    mp_int_t run_x = x, run_cells = 0, cx = x;
+    const uint8_t *s = (const uint8_t *)text;
+    for (;;) {
+        uint32_t c = utf8_next(&s);
+        bool wide = c != 0 && is_wide(c);
+        if (run_cells && (c == 0 || wide || len + 5 > sizeof(run))) {
+            run[len] = 0;
+            draw_run(&layer, run_x, y, run, run_cells, CELL_W, color);
+            len = 0;
+            run_cells = 0;
+        }
+        if (c == 0) {
+            break;
+        }
+        if (wide) {
+            char one[5];
+            one[utf8_put(one, c)] = 0;
+            draw_run(&layer, cx, y, one, 1, WIDE_W, color);
+            cx += WIDE_W;
+            continue;
+        }
+        if (run_cells == 0) {
+            run_x = cx;
+        }
+        if (c == 0x2588) {
+            // The full block is its whole cell and nothing more. The font's
+            // own glyph is drawn a pixel past each side so that blocks join,
+            // which would mark the cells beside it.
+            fill_box(cx, y, cx + CELL_W - 1, y + CELL_H - 1, pixel_of(fg));
+            c = ' ';
+        }
+        len += utf8_put(run + len, glyph_for(c));
+        run_cells++;
+        cx += CELL_W;
+    }
+    layer_end(&layer, x, y, x + width - 1, y + CELL_H - 1);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_string_obj, 3, 5, lcd_draw_string);
+
+static mp_obj_t lcd_string_width_px(mp_obj_t text) {
+    return mp_obj_new_int(text_width(mp_obj_str_get_str(text)));
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(lcd_string_width_px_obj, lcd_string_width_px);
+
+static mp_obj_t lcd_string_has_wide_glyph(mp_obj_t text) {
+    const uint8_t *s = (const uint8_t *)mp_obj_str_get_str(text);
+    for (uint32_t c; (c = utf8_next(&s)) != 0;) {
+        if (is_wide(c)) {
+            return MP_OBJ_NEW_SMALL_INT(1);
+        }
+    }
+    return MP_OBJ_NEW_SMALL_INT(0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(lcd_string_has_wide_glyph_obj, lcd_string_has_wide_glyph);
+
+// ---- start up and state ----
+
+// init(...). MaixPy's arguments name pins and panel types of K210 boards.
+// Here the board file knows its panel, so they are taken and not used.
+static mp_obj_t lcd_init(size_t n_args, const mp_obj_t *args, mp_map_t *kw_args) {
+    (void)n_args;
+    (void)args;
+    (void)kw_args;
+    s_rotation = 1;
+    if (s_canvas) {
+        return mp_const_none;
+    }
+    size_t size = (size_t)SCR_W * SCR_H * 2;
+    // the canvas is in the large memory, outside LVGL's own pool
+    s_pixels = heap_caps_aligned_alloc(64, size, MALLOC_CAP_SPIRAM);
+    if (!s_pixels) {
+        mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("no memory for the canvas"));
+    }
+    memset(s_pixels, 0, size);
+    s_lock = xSemaphoreCreateRecursiveMutex();
+    krux_board_display_start();
+    lv_obj_t *canvas = lv_canvas_create(lv_screen_active());
+    lv_canvas_set_buffer(canvas, s_pixels, SCR_W, SCR_H, LV_COLOR_FORMAT_RGB565);
+    lv_obj_set_pos(canvas, 0, 0);
+    s_canvas = canvas;
+    xTaskCreatePinnedToCore(lv_task, "krux_lv", LV_TASK_STACK, NULL, 2, NULL, 0);
+    krux_board_backlight_on();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_KW(lcd_init_obj, 0, lcd_init);
+
+// rotation([r]). 1 and 3 are upright, 0 and 2 on the side, as Krux uses
+// them on every board but the Cube. It changes what width() and height()
+// answer.
+static mp_obj_t lcd_rotation(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0) {
+        mp_int_t r = mp_obj_get_int(args[0]);
+        if (r < 0 || r > 3) {
+            mp_raise_ValueError(MP_ERROR_TEXT("value:[0,3]"));
+        }
+        s_rotation = r;
+    }
+    return MP_OBJ_NEW_SMALL_INT(s_rotation);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_rotation_obj, 0, 1, lcd_rotation);
+
+static bool upright(void) {
+    return s_rotation == 1 || s_rotation == 3;
+}
+
+static mp_obj_t lcd_width(void) {
+    return MP_OBJ_NEW_SMALL_INT(upright() ? SCR_W : SCR_H);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_width_obj, lcd_width);
+
+static mp_obj_t lcd_height(void) {
+    return MP_OBJ_NEW_SMALL_INT(upright() ? SCR_H : SCR_W);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_height_obj, lcd_height);
+
+// mirror([on]). The board file sets the panel's direction, nothing to do.
+static mp_obj_t lcd_mirror(size_t n_args, const mp_obj_t *args) {
+    if (n_args > 0) {
+        s_mirror = mp_obj_is_true(args[0]);
+    }
+    return MP_OBJ_NEW_SMALL_INT(s_mirror ? 1 : 0);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_mirror_obj, 0, 1, lcd_mirror);
+
+// bgr_to_rgb(on). The board file knows its panel's colour order.
+static mp_obj_t lcd_bgr_to_rgb(size_t n_args, const mp_obj_t *args) {
+    if (n_args == 0) {
+        mp_raise_ValueError(MP_ERROR_TEXT("True or False"));
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_bgr_to_rgb_obj, 0, 1, lcd_bgr_to_rgb);
+
+// register(addr, data). Krux writes panel registers on one K210 board.
+// The board file has this panel's own start up table, so nothing is sent.
+static mp_obj_t lcd_register(mp_obj_t addr, mp_obj_t data) {
+    (void)addr;
+    (void)data;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(lcd_register_obj, lcd_register);
+
+// ---- shapes ----
+
+// clear(color=BLACK)
+static mp_obj_t lcd_clear(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t c = n_args > 0 ? mp_obj_get_int(args[0]) : C_BLACK;
+    lock();
+    fill_box(0, 0, SCR_W - 1, SCR_H - 1, pixel_of(c));
+    changed(0, 0, SCR_W - 1, SCR_H - 1);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_clear_obj, 0, 1, lcd_clear);
+
+// fill_rectangle(x, y, w, h, color, radius=0)
+static mp_obj_t lcd_fill_rectangle(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t w = mp_obj_get_int(args[2]), h = mp_obj_get_int(args[3]);
+    mp_int_t c = mp_obj_get_int(args[4]);
+    mp_int_t radius = n_args > 5 ? mp_obj_get_int(args[5]) : 0;
+    if (w <= 0 || h <= 0) {
+        return mp_const_none;
+    }
+    // MaixPy's own limits on the radius
+    if (radius > w / 2 - 1) {
+        radius = w / 2 - 1;
+    }
+    if (radius > h / 2 - 1) {
+        radius = h / 2 - 1;
+    }
+    lock();
+    if (radius <= 0) {
+        fill_box(x, y, x + w - 1, y + h - 1, pixel_of(c));
+        changed(x, y, x + w - 1, y + h - 1);
+    } else {
+        lv_layer_t layer;
+        (void)layer_begin(&layer, 0, 0, SCR_W - 1, SCR_H - 1);
+        lv_draw_rect_dsc_t dsc;
+        lv_draw_rect_dsc_init(&dsc);
+        dsc.bg_color = lv_color_of(c);
+        dsc.bg_opa = LV_OPA_COVER;
+        dsc.radius = radius;
+        lv_area_t area = {x, y, x + w - 1, y + h - 1};
+        lv_draw_rect(&layer, &dsc, &area);
+        layer_end(&layer, x, y, x + w - 1, y + h - 1);
+    }
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_fill_rectangle_obj, 5, 6, lcd_fill_rectangle);
+
+// draw_line(x0, y0, x1, y1, color=BLACK)
+static mp_obj_t lcd_draw_line(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
+    mp_int_t x1 = mp_obj_get_int(args[2]), y1 = mp_obj_get_int(args[3]);
+    mp_int_t c = n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK;
+    lock();
+    line(x0, y0, x1, y1, pixel_of(c));
+    changed(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 < x1 ? x1 : x0, y0 < y1 ? y1 : y0);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_line_obj, 4, 5, lcd_draw_line);
+
+// draw_outline(x, y, w, h, color=BLACK). The box is w + 1 by h + 1 pixels,
+// as MaixPy draws it. MaixPy leaves the last corner pixel out, here the
+// box is closed.
+static mp_obj_t lcd_draw_outline(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
+    mp_int_t x1 = x0 + mp_obj_get_int(args[2]), y1 = y0 + mp_obj_get_int(args[3]);
+    uint16_t pixel = pixel_of(n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK);
+    lock();
+    line(x0, y0, x1, y0, pixel);
+    line(x0, y1, x1, y1, pixel);
+    line(x0, y0, x0, y1, pixel);
+    line(x1, y0, x1, y1, pixel);
+    put(x1, y1, pixel);
+    changed(x0 < x1 ? x0 : x1, y0 < y1 ? y0 : y1, x0 < x1 ? x1 : x0, y0 < y1 ? y1 : y0);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_outline_obj, 4, 5, lcd_draw_outline);
+
+// draw_circle(x, y, radius, quadrant, color=BLACK). A filled circle around
+// x, y. Quadrant 0 is all of it, 1 the top right quarter, 2 top left,
+// 3 bottom left, 4 bottom right.
+static mp_obj_t lcd_draw_circle(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t r = mp_obj_get_int(args[2]), quadrant = mp_obj_get_int(args[3]);
+    mp_int_t c = n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK;
+    if (r < 0) {
+        return mp_const_none;
+    }
+    mp_int_t x0 = x - r, y0 = y - r, x1 = x + r, y1 = y + r;
+    if (quadrant == 1 || quadrant == 4) {
+        x0 = x;
+    } else if (quadrant == 2 || quadrant == 3) {
+        x1 = x;
+    }
+    if (quadrant == 1 || quadrant == 2) {
+        y1 = y;
+    } else if (quadrant == 3 || quadrant == 4) {
+        y0 = y;
+    }
+    if (!clip(&x0, &y0, &x1, &y1)) {
+        return mp_const_none;
+    }
+    lock();
+    lv_layer_t layer;
+    (void)layer_begin(&layer, x0, y0, x1, y1);  // already cut to the screen
+    lv_draw_rect_dsc_t dsc;
+    lv_draw_rect_dsc_init(&dsc);
+    dsc.bg_color = lv_color_of(c);
+    dsc.bg_opa = LV_OPA_COVER;
+    dsc.radius = LV_RADIUS_CIRCLE;
+    lv_area_t area = {x - r, y - r, x + r, y + r};
+    lv_draw_rect(&layer, &dsc, &area);
+    layer_end(&layer, x0, y0, x1, y1);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_circle_obj, 4, 5, lcd_draw_circle);
+
+// draw_qr_code_binary(x, y, code, max_width, dark=BLACK, light=WHITE,
+// bg=BLACK). `code` is what qrcode.encode() returns, one bit a module, the
+// low bit first. The code is drawn in whole pixels a module, in the middle
+// of a max_width square whose rest is painted in the background colour.
+// The sums are MaixPy's.
+static mp_obj_t lcd_draw_qr_code_binary(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
+    mp_buffer_info_t code;
+    mp_get_buffer_raise(args[2], &code, MP_BUFFER_READ);
+    mp_int_t max_width = mp_obj_get_int(args[3]);
+    uint16_t dark = pixel_of(n_args > 4 ? mp_obj_get_int(args[4]) : C_BLACK);
+    uint16_t light = pixel_of(n_args > 5 ? mp_obj_get_int(args[5]) : C_WHITE);
+    uint16_t bg = pixel_of(n_args > 6 ? mp_obj_get_int(args[6]) : C_BLACK);
+    if (code.len == 0 || max_width <= 0) {
+        return mp_const_none;
+    }
+    // the largest size whose modules fit in the bits given
+    mp_int_t size = 0;
+    while ((size_t)(size + 1) * (size + 1) <= code.len * 8) {
+        size++;
+    }
+    mp_int_t scale = max_width / (size + 2);  // room for a border one module wide
+    mp_int_t width = size * scale;
+    mp_int_t border = (max_width - width) / 2;
+    const uint8_t *bits = code.buf;
+    lock();
+    fill_box(x0, y0, x0 + max_width - 1, y0 + max_width - 1, bg);
+    for (mp_int_t my = 0; my < size; my++) {
+        for (mp_int_t mx = 0; mx < size; mx++) {
+            mp_int_t i = my * size + mx;
+            uint16_t pixel = bits[i >> 3] & (1 << (i & 7)) ? dark : light;
+            mp_int_t px = x0 + border + mx * scale, py = y0 + border + my * scale;
+            fill_box(px, py, px + scale - 1, py + scale - 1, pixel);
+        }
+    }
+    changed(x0, y0, x0 + max_width - 1, y0 + max_width - 1);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_qr_code_binary_obj, 4, 7, lcd_draw_qr_code_binary);
+
+// draw_rgb565(x, y, w, h, pixels): copies pixels as the camera gives them
+// onto the canvas, cut off at the screen's edges. Not a MaixPy call, it
+// stands in until display() is here.
+static mp_obj_t lcd_draw_rgb565(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t w = mp_obj_get_int(args[2]), h = mp_obj_get_int(args[3]);
+    mp_buffer_info_t buf;
+    mp_get_buffer_raise(args[4], &buf, MP_BUFFER_READ);
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || buf.len < (size_t)w * h * 2) {
+        mp_raise_ValueError(MP_ERROR_TEXT("pixels do not match the size"));
+    }
+    mp_int_t cw = x + w > SCR_W ? SCR_W - x : w;
+    mp_int_t ch = y + h > SCR_H ? SCR_H - y : h;
+    if (cw <= 0 || ch <= 0) {
+        return mp_const_none;
+    }
+    const uint16_t *src = buf.buf;
+    lock();
+    for (mp_int_t row = 0; row < ch; row++) {
+        memcpy(s_pixels + (y + row) * SCR_W + x, src + row * w, (size_t)cw * 2);
+    }
+    changed(x, y, x + cw - 1, y + ch - 1);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_draw_rgb565_obj, 5, 5, lcd_draw_rgb565);
+
+// ---- for board tests ----
+
+// The canvas pixel at x, y, as the colour Krux would pass for it.
+static mp_obj_t lcd_get_pixel(mp_obj_t x_in, mp_obj_t y_in) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(x_in), y = mp_obj_get_int(y_in);
+    if (x < 0 || y < 0 || x >= SCR_W || y >= SCR_H) {
+        mp_raise_ValueError(MP_ERROR_TEXT("outside the screen"));
+    }
+    return MP_OBJ_NEW_SMALL_INT(pixel_of(s_pixels[y * SCR_W + x]));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(lcd_get_pixel_obj, lcd_get_pixel);
+
+// How many pixels of the box x, y, w, h are not `color`.
+static mp_obj_t lcd_count_not(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
+    mp_int_t x1 = x0 + mp_obj_get_int(args[2]) - 1, y1 = y0 + mp_obj_get_int(args[3]) - 1;
+    uint16_t pixel = pixel_of(mp_obj_get_int(args[4]));
+    mp_int_t count = 0;
+    if (clip(&x0, &y0, &x1, &y1)) {
+        for (mp_int_t y = y0; y <= y1; y++) {
+            for (mp_int_t x = x0; x <= x1; x++) {
+                count += s_pixels[y * SCR_W + x] != pixel;
+            }
+        }
+    }
+    return mp_obj_new_int(count);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_count_not_obj, 5, 5, lcd_count_not);
+
+// How many flushes have reached the panel.
+static mp_obj_t lcd_flush_count(void) {
+    return mp_obj_new_int_from_uint(krux_board_flush_count());
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_flush_count_obj, lcd_flush_count);
+
+// Marks the calling thread's unused stack again and returns how much of it
+// is free at this point. stack_free() afterwards tells the least that was
+// free at any moment since, so the difference is what the calls in between
+// needed. FreeRTOS marks a new stack with 0xa5 and counts what is left of
+// the marking, which is what stack_free() reads.
+static __attribute__((noinline)) mp_obj_t lcd_stack_mark(void) {
+    volatile uint8_t here;
+    uint8_t *base = pxTaskGetStackStart(NULL);
+    uint8_t *top = (uint8_t *)&here;
+    // 512 bytes below this frame are left alone, for memset's own frame and
+    // for an interrupt's saved registers
+    if (top - base > 1024) {
+        memset(base + 64, 0xa5, (size_t)(top - base) - 64 - 512);
+    }
+    return mp_obj_new_int(top - base);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_stack_mark_obj, lcd_stack_mark);
+
+static mp_obj_t lcd_stack_free(void) {
+    return mp_obj_new_int_from_uint(uxTaskGetStackHighWaterMark(NULL));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_stack_free_obj, lcd_stack_free);
+
+// ---- the new look: proportional text, cards and icons ----
+//
+// These are calls MaixPy does not have. Krux's own pages do not use them,
+// only the P4 look does (src/krux/style_p4.py). Colours are Krux's, as in
+// every other call here.
+
+typedef struct {
+    const lv_font_t *font;
+    int8_t cap;  // height of a capital letter, which text is centred on
+} look_font_t;
+
+static const look_font_t look_fonts[] = {
+    {&krux_hero26, 19},
+    {&krux_title16, 12},
+    {&krux_label14, 10},
+    {&krux_sub12, 9},
+    {&krux_small11, 8},
+    {&krux_data13, 10},
+};
+
+static const look_font_t *look_font(mp_obj_t in) {
+    mp_int_t i = mp_obj_get_int(in);
+    if (i < 0 || i >= (mp_int_t)MP_ARRAY_SIZE(look_fonts)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("no such font"));
+    }
+    return &look_fonts[i];
+}
+
+// Copies text for one line: what glyph_for() turns into a space becomes
+// one, and the copy stops where the buffer ends. Returns the width.
+static mp_int_t look_line(const char *text, const lv_font_t *font, char *out, size_t size) {
+    const uint8_t *s = (const uint8_t *)text;
+    size_t len = 0;
+    mp_int_t w = 0;
+    for (uint32_t c; (c = utf8_next(&s)) != 0;) {
+        c = glyph_for(c);
+        if (out != NULL) {
+            if (len + 5 > size) {
+                break;
+            }
+            len += utf8_put(out + len, c);
+        }
+        w += lv_font_get_glyph_width(font, c, 0);
+    }
+    if (out != NULL) {
+        out[len] = 0;
+    }
+    return w;
+}
+
+// text_width(text, font)
+static mp_obj_t lcd_text_width(mp_obj_t text, mp_obj_t font) {
+    return mp_obj_new_int(look_line(mp_obj_str_get_str(text), look_font(font)->font, NULL, 0));
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(lcd_text_width_obj, lcd_text_width);
+
+// text(x, y, text, color, font): one line starting at x, its capital
+// letters centred on y, over whatever is there. Returns its width.
+static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    const look_font_t *f = look_font(args[4]);
+    char line[192];
+    mp_int_t w = look_line(mp_obj_str_get_str(args[2]), f->font, line, sizeof(line));
+    if (w == 0) {
+        return mp_obj_new_int(0);
+    }
+    mp_int_t lh = lv_font_get_line_height(f->font);
+    mp_int_t top = y + (f->cap + 1) / 2 - (lh - f->font->base_line);
+    lock();
+    lv_layer_t layer;
+    if (layer_begin(&layer, x, top, x + w + 1, top + lh - 1)) {
+        lv_draw_label_dsc_t dsc;
+        lv_draw_label_dsc_init(&dsc);
+        dsc.color = lv_color_of(mp_obj_get_int(args[3]));
+        dsc.font = f->font;
+        dsc.text = line;
+        dsc.text_local = 1;
+        dsc.flag = LV_TEXT_FLAG_EXPAND;
+        lv_area_t area = {x, top, x + w + 1, top + lh - 1};
+        lv_draw_label(&layer, &dsc, &area);
+        layer_end(&layer, x, top, x + w + 1, top + lh - 1);
+    }
+    unlock();
+    return mp_obj_new_int(w);
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_text_obj, 5, 5, lcd_text);
+
+// box(x, y, w, h, radius, fill, border=None): a rounded box. fill and
+// border are colours, or None for none.
+static mp_obj_t lcd_box(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t w = mp_obj_get_int(args[2]), h = mp_obj_get_int(args[3]);
+    mp_int_t radius = mp_obj_get_int(args[4]);
+    if (w <= 0 || h <= 0) {
+        return mp_const_none;
+    }
+    lock();
+    lv_layer_t layer;
+    if (layer_begin(&layer, x, y, x + w - 1, y + h - 1)) {
+        lv_draw_rect_dsc_t dsc;
+        lv_draw_rect_dsc_init(&dsc);
+        dsc.radius = radius;
+        dsc.bg_opa = LV_OPA_TRANSP;
+        if (args[5] != mp_const_none) {
+            dsc.bg_color = lv_color_of(mp_obj_get_int(args[5]));
+            dsc.bg_opa = LV_OPA_COVER;
+        }
+        if (n_args > 6 && args[6] != mp_const_none) {
+            dsc.border_color = lv_color_of(mp_obj_get_int(args[6]));
+            dsc.border_width = 1;
+            dsc.border_opa = LV_OPA_COVER;
+        }
+        lv_area_t area = {x, y, x + w - 1, y + h - 1};
+        lv_draw_rect(&layer, &dsc, &area);
+        layer_end(&layer, x, y, x + w - 1, y + h - 1);
+    }
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_box_obj, 6, 7, lcd_box);
+
+// icon(x, y, name, color, size=17): one of the icons, its top left corner
+// at x, y, over whatever is there.
+static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    const char *name = mp_obj_str_get_str(args[2]);
+    uint16_t ink = pixel_of(mp_obj_get_int(args[3]));
+    mp_int_t size = n_args > 4 ? mp_obj_get_int(args[4]) : 17;
+    const krux_icon_t *icon = NULL;
+    for (size_t i = 0; i < krux_icon_count; i++) {
+        if (krux_icons[i].size == size && strcmp(krux_icons[i].name, name) == 0) {
+            icon = &krux_icons[i];
+            break;
+        }
+    }
+    if (icon == NULL) {
+        mp_raise_ValueError(MP_ERROR_TEXT("no such icon"));
+    }
+    uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
+    lock();
+    for (mp_int_t row = 0; row < size; row++) {
+        mp_int_t py = y + row;
+        if (py < 0 || py >= SCR_H) {
+            continue;
+        }
+        for (mp_int_t col = 0; col < size; col++) {
+            mp_int_t px = x + col;
+            uint32_t a = icon->coverage[row * size + col];
+            if (a == 0 || px < 0 || px >= SCR_W) {
+                continue;
+            }
+            uint16_t *p = &s_pixels[py * SCR_W + px];
+            uint32_t r = (*p >> 11) & 0x1f, g = (*p >> 5) & 0x3f, b = *p & 0x1f;
+            r = (ir * a + r * (255 - a) + 127) / 255;
+            g = (ig * a + g * (255 - a) + 127) / 255;
+            b = (ib * a + b * (255 - a) + 127) / 255;
+            *p = (uint16_t)((r << 11) | (g << 5) | b);
+        }
+    }
+    changed(x, y, x + size - 1, y + size - 1);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 5, lcd_icon);
+
+static const mp_rom_map_elem_t lcd_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_lcd)},
+    {MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&lcd_init_obj)},
+    {MP_ROM_QSTR(MP_QSTR_width), MP_ROM_PTR(&lcd_width_obj)},
+    {MP_ROM_QSTR(MP_QSTR_height), MP_ROM_PTR(&lcd_height_obj)},
+    {MP_ROM_QSTR(MP_QSTR_clear), MP_ROM_PTR(&lcd_clear_obj)},
+    {MP_ROM_QSTR(MP_QSTR_rotation), MP_ROM_PTR(&lcd_rotation_obj)},
+    {MP_ROM_QSTR(MP_QSTR_mirror), MP_ROM_PTR(&lcd_mirror_obj)},
+    {MP_ROM_QSTR(MP_QSTR_bgr_to_rgb), MP_ROM_PTR(&lcd_bgr_to_rgb_obj)},
+    {MP_ROM_QSTR(MP_QSTR_register), MP_ROM_PTR(&lcd_register_obj)},
+    {MP_ROM_QSTR(MP_QSTR_draw_string), MP_ROM_PTR(&lcd_draw_string_obj)},
+    {MP_ROM_QSTR(MP_QSTR_string_width_px), MP_ROM_PTR(&lcd_string_width_px_obj)},
+    {MP_ROM_QSTR(MP_QSTR_string_has_wide_glyph), MP_ROM_PTR(&lcd_string_has_wide_glyph_obj)},
+    {MP_ROM_QSTR(MP_QSTR_fill_rectangle), MP_ROM_PTR(&lcd_fill_rectangle_obj)},
+    {MP_ROM_QSTR(MP_QSTR_draw_line), MP_ROM_PTR(&lcd_draw_line_obj)},
+    {MP_ROM_QSTR(MP_QSTR_draw_outline), MP_ROM_PTR(&lcd_draw_outline_obj)},
+    {MP_ROM_QSTR(MP_QSTR_draw_circle), MP_ROM_PTR(&lcd_draw_circle_obj)},
+    {MP_ROM_QSTR(MP_QSTR_draw_qr_code_binary), MP_ROM_PTR(&lcd_draw_qr_code_binary_obj)},
+    {MP_ROM_QSTR(MP_QSTR_draw_rgb565), MP_ROM_PTR(&lcd_draw_rgb565_obj)},
+    {MP_ROM_QSTR(MP_QSTR_get_pixel), MP_ROM_PTR(&lcd_get_pixel_obj)},
+    {MP_ROM_QSTR(MP_QSTR_count_not), MP_ROM_PTR(&lcd_count_not_obj)},
+    {MP_ROM_QSTR(MP_QSTR_flush_count), MP_ROM_PTR(&lcd_flush_count_obj)},
+    {MP_ROM_QSTR(MP_QSTR_stack_mark), MP_ROM_PTR(&lcd_stack_mark_obj)},
+    {MP_ROM_QSTR(MP_QSTR_stack_free), MP_ROM_PTR(&lcd_stack_free_obj)},
+    // the new look
+    {MP_ROM_QSTR(MP_QSTR_text), MP_ROM_PTR(&lcd_text_obj)},
+    {MP_ROM_QSTR(MP_QSTR_text_width), MP_ROM_PTR(&lcd_text_width_obj)},
+    {MP_ROM_QSTR(MP_QSTR_box), MP_ROM_PTR(&lcd_box_obj)},
+    {MP_ROM_QSTR(MP_QSTR_icon), MP_ROM_PTR(&lcd_icon_obj)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_HERO), MP_ROM_INT(0)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_TITLE), MP_ROM_INT(1)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_LABEL), MP_ROM_INT(2)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_SUB), MP_ROM_INT(3)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_SMALL), MP_ROM_INT(4)},
+    {MP_ROM_QSTR(MP_QSTR_FONT_DATA), MP_ROM_INT(5)},
+    // MaixPy's colour names, in its byte order
+    {MP_ROM_QSTR(MP_QSTR_BLACK), MP_ROM_INT(0x0000)},
+    {MP_ROM_QSTR(MP_QSTR_NAVY), MP_ROM_INT(0x0F00)},
+    {MP_ROM_QSTR(MP_QSTR_DARKGREEN), MP_ROM_INT(0xE003)},
+    {MP_ROM_QSTR(MP_QSTR_DARKCYAN), MP_ROM_INT(0xEF03)},
+    {MP_ROM_QSTR(MP_QSTR_MAROON), MP_ROM_INT(0x0078)},
+    {MP_ROM_QSTR(MP_QSTR_PURPLE), MP_ROM_INT(0x0F78)},
+    {MP_ROM_QSTR(MP_QSTR_OLIVE), MP_ROM_INT(0xE07B)},
+    {MP_ROM_QSTR(MP_QSTR_LIGHTGREY), MP_ROM_INT(0x18C6)},
+    {MP_ROM_QSTR(MP_QSTR_DARKGREY), MP_ROM_INT(0xEF7B)},
+    {MP_ROM_QSTR(MP_QSTR_BLUE), MP_ROM_INT(0x1F00)},
+    {MP_ROM_QSTR(MP_QSTR_GREEN), MP_ROM_INT(0xE007)},
+    {MP_ROM_QSTR(MP_QSTR_CYAN), MP_ROM_INT(0xFF07)},
+    {MP_ROM_QSTR(MP_QSTR_RED), MP_ROM_INT(0x00F8)},
+    {MP_ROM_QSTR(MP_QSTR_MAGENTA), MP_ROM_INT(0x1FF8)},
+    {MP_ROM_QSTR(MP_QSTR_YELLOW), MP_ROM_INT(0xE0FF)},
+    {MP_ROM_QSTR(MP_QSTR_WHITE), MP_ROM_INT(0xFFFF)},
+    {MP_ROM_QSTR(MP_QSTR_ORANGE), MP_ROM_INT(0x20FD)},
+    {MP_ROM_QSTR(MP_QSTR_GREENYELLOW), MP_ROM_INT(0xE5AF)},
+    {MP_ROM_QSTR(MP_QSTR_PINK), MP_ROM_INT(0x1FF8)},
+};
+static MP_DEFINE_CONST_DICT(lcd_globals, lcd_globals_table);
+
+const mp_obj_module_t mp_module_lcd = {
+    .base = {&mp_type_module},
+    .globals = (mp_obj_dict_t *)&lcd_globals,
+};
+MP_REGISTER_MODULE(MP_QSTR_lcd, mp_module_lcd);
