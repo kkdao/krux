@@ -67,6 +67,10 @@ echo "$MPREV" > "$STAMP"
 
 # A signer has no radio. The build fails if any network code was linked.
 NET='lib(lwip|esp_wifi|esp_netif|esp_eth|bt|wpa_supplicant|esp_hosted|esp_wifi_remote|mdns|esp_coex|esp_phy|net80211|pp|espnow|esp-tls|esp_http_client|esp_http_server|tcp_transport)\.a\('
+if ! grep -q 'libmain' "$BUILD/micropython.map"; then
+    echo "FAIL: no map of the image to look for network code in" >&2
+    exit 1
+fi
 if grep -E -q "$NET" "$BUILD/micropython.map"; then
     echo "FAIL: network code is linked into the image:" >&2
     grep -E -o "$NET[^)]*\)" "$BUILD/micropython.map" | sort | uniq -c | sort -rn | head -40 >&2

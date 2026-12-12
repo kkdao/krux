@@ -5,7 +5,7 @@
 >
 > - Seeds stored on the board are not protected from someone who has the board and a USB cable. Flash encryption and secure boot are not set up yet.
 > - Do not use a mnemonic made with these boards' cameras. The randomness checks are not finished for every camera.
-> - Use test mnemonics and testnet only.
+> - Use test mnemonics and testnet only. Krux starts on mainnet, so choose testnet under Settings, Default Wallet, Network first.
 >
 > | Board | State |
 > | --- | --- |
