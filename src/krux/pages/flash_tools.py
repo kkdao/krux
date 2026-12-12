@@ -174,6 +174,10 @@ class FlashTools(Page):
 
         import flash
 
+        if kboard.is_p4:
+            flash.erase_users_data(wdt.feed)
+            return
+
         empty_buf = b"\xff" * ERASE_BLOCK_SIZE
         for address in range(SPIFFS_ADDR, FLASH_SIZE, ERASE_BLOCK_SIZE):
             wdt.feed()

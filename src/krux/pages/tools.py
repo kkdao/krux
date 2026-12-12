@@ -32,6 +32,7 @@ from krux.pages import (
     # NUM_SPECIAL_2,
 )
 from krux.krux_settings import t
+from krux.kboard import kboard
 
 # TODO: re-enable "Create a QR Code" (and keypads ^^^) once encryption is possible w/o Datum Tool
 
@@ -49,7 +50,11 @@ class Tools(Page):
                     (t("Device Tests"), self.device_tests),
                     # (t("Create QR Code"), self.create_qr),
                     (t("Descriptor Addresses"), self.descriptor_addresses),
-                    (t("Flash Tools"), self.flash_tools),
+                    (
+                        (t("Erase User's Data"), self.erase_users_data)
+                        if kboard.is_p4
+                        else (t("Flash Tools"), self.flash_tools)
+                    ),
                     (t("Remove Mnemonic"), self.rm_stored_mnemonic),
                 ],
             ),
@@ -64,6 +69,13 @@ class Tools(Page):
         flash_tools = FlashTools(self.ctx)
         flash_tools.flash_tools_menu()
         return MENU_CONTINUE
+
+    def erase_users_data(self):
+        """The one flash tool of the ESP32-P4 boards"""
+
+        from krux.pages.flash_tools import FlashTools
+
+        return FlashTools(self.ctx).erase_users_data()
 
     def rm_stored_mnemonic(self):
         """Lists and allow deletion of stored mnemonics"""

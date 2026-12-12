@@ -136,3 +136,21 @@ def test_tc_flash_hash(multiple_devices, mocker):
         assert flash.read.call_count == 4096
         assert ctx.input.wait_for_button.call_count == len(BTN_SEQUENCE)
         ctx.display.draw_hcentered_text.assert_has_calls([case[3]], [case[4]])
+
+
+def test_p4_erase_users_data(p4_ws35, mocker):
+    import flash
+    from krux.pages.flash_tools import FlashTools
+    from krux.wdt import wdt
+
+    ctx = mocker.MagicMock()
+    tools = FlashTools(ctx)
+    tools.prompt = mocker.MagicMock(return_value=False)
+    flash.erase_users_data = mocker.MagicMock()
+    tools.erase_users_data()
+    flash.erase_users_data.assert_not_called()
+    ctx.power_manager.reboot.assert_not_called()
+    tools.prompt.return_value = True
+    tools.erase_users_data()
+    flash.erase_users_data.assert_called_once_with(wdt.feed)
+    ctx.power_manager.reboot.assert_called_once()

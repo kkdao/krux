@@ -165,3 +165,17 @@ def test_access_to_device_tests(m5stickv, mocker):
     tool = Tools(ctx)
     tool.run()
     assert ctx.input.wait_for_button.call_count == len(BTN_SEQUENCE)
+
+
+def test_p4_tools_show_erase_users_data(p4_ws35, mocker):
+    from krux.pages.tools import Tools
+    from krux.pages.flash_tools import FlashTools
+
+    ctx = mocker.MagicMock()
+    ctx.display.width.return_value = 320
+    ctx.display.height.return_value = 480
+    erase = mocker.patch.object(FlashTools, "erase_users_data")
+    items = dict(item for item in Tools(ctx).menu.menu if item)
+    assert "Flash Tools" not in items
+    items["Erase User's Data"]()
+    erase.assert_called_once()
