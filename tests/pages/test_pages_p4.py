@@ -277,6 +277,22 @@ def test_data_stays_a_text_on_other_boards(mocker, amigo):
     assert Page(mocker.MagicMock()).as_data("correct horse") == "correct horse"
 
 
+def test_storing_a_mnemonic_goes_on_without_a_touch(mocker, page):
+    from krux.pages import encryption_ui
+
+    mocker.patch("krux.encryption.MnemonicStorage").return_value = mocker.MagicMock(
+        list_mnemonics=lambda sd_card: [],
+        store_encrypted_kef=lambda *args: True,
+    )
+    menu = encryption_ui.EncryptMnemonic(page)
+    menu._encrypt_mnemonic_with_label = lambda: (b"sealed", "73c5da0a")
+    page.input.wait_for_button.side_effect = None
+    menu.store_mnemonic_on_memory()
+    page.input.wait_for_button.assert_called_once_with(
+        False, encryption_ui.STORED_MSG_TIME
+    )
+
+
 TXID = "963a4efb4b74cf43965b74a2ec8eb7e023778c043cf69a7cd47cf7bb0267b14f"
 
 
@@ -370,3 +386,56 @@ def test_the_id_shown_is_that_of_the_finished_transaction(mocker, p4_ws35):
             # it changed, which is why it is not shown
             assert final_txid(signer) is None
             assert signer.psbt.tx.txid() != final
+
+
+@pytest.fixture
+def back(mocker, page):
+    """Every menu is left by its way back, which it has to have"""
+    from krux.pages import Menu
+
+    def run_loop(menu, *_args, **_kwargs):
+        assert menu.look.has_back
+        return menu.back_index, menu.menu[menu.back_index][1]()
+
+    mocker.patch.object(Menu, "run_loop", run_loop)
+    return page
+
+
+def test_there_is_a_way_back_from_the_key_of_an_encryption(back):
+    from krux.pages.encryption_ui import EncryptionKey
+
+    assert EncryptionKey(back).encryption_key(creating=True) is None
+
+
+def test_there_is_a_way_back_from_how_to_encrypt(mocker, back):
+    from krux.pages.encryption_ui import KEFEnvelope
+
+    envelope = KEFEnvelope(back)
+    mocker.patch.object(envelope, "prompt", return_value=False)
+    before = envelope.mode, envelope.version
+    assert envelope.input_mode_ui() is None
+    assert envelope.input_version_ui() is None
+    assert (envelope.mode, envelope.version) == before
+
+
+def test_there_is_a_way_back_from_a_qr_image(back):
+    from krux.pages import MENU_CONTINUE
+    from krux.pages.qr_view import SeedQRView
+
+    view = SeedQRView(back, data="0" * 48, title="73c5da0a")
+    assert view.save_qr_image_menu() == MENU_CONTINUE
+
+
+def test_going_back_from_the_dice_is_asked_about_first(mocker, page):
+    from krux.pages.new_mnemonic.dice_rolls import DiceEntropy
+
+    dice = DiceEntropy(page)
+    mocker.patch.object(dice, "_rolls_menu", side_effect=[2, 2])
+    prompt = mocker.patch.object(dice, "prompt", side_effect=[True, False, True])
+    mocker.patch.object(dice, "choose_len_mnemonic", return_value=12)
+    mocker.patch.object(dice, "calculate_entropy", return_value=999)
+    mocker.patch.object(dice, "pattern_detection", return_value=False)
+    mocker.patch.object(dice, "capture_from_keypad", return_value="")
+    dice.rolls = ["1"] * 50
+    assert dice.new_key() is None
+    assert prompt.call_count == 3

@@ -58,6 +58,10 @@ MENU_EXIT = 1
 MENU_SHUTDOWN = 2
 MENU_RESTART = 3
 
+# The way back of menus that have none on the other boards. On the P4 boards
+# every page has one that has something to go back to.
+BACK_ON_P4 = "Back" if kboard.is_p4 else None
+
 ESC_KEY = 1
 
 SHUTDOWN_WAIT_TIME = 300

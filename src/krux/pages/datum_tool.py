@@ -27,6 +27,7 @@ from krux.pages import (
     Menu,
     MENU_CONTINUE,
     MENU_EXIT,
+    BACK_ON_P4,
     ESC_KEY,
     LETTERS,
     UPPERCASE_LETTERS,
@@ -510,8 +511,10 @@ class DatumTool(Page):
             idx, _ = Menu(
                 self.ctx,
                 [(x[0], lambda: None) for x in menu_opts],
-                back_label=None,
+                back_label=BACK_ON_P4,
             ).run_loop()
+            if idx == len(menu_opts):  # Back
+                return MENU_CONTINUE
 
             qr_fmt = menu_opts[idx][1][0]
 

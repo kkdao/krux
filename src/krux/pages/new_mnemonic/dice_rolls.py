@@ -24,6 +24,7 @@ from krux.pages import (
     Page,
     Menu,
     MENU_EXIT,
+    BACK_ON_P4,
     ESC_KEY,
 )
 from krux.themes import theme
@@ -247,6 +248,31 @@ class DiceEntropy(Page):
             outline_color,
         )
 
+    def _rolls_menu(self, entropy):
+        """Shows all rolls and what can be done with them. Returns the index of
+        what was chosen"""
+        self.ctx.display.clear()
+        rolls_str = "\n\n%s" % entropy
+        max_lines = TOTAL_LINES - 6  # room for menu
+        menu_offset = self.ctx.display.draw_hcentered_text(
+            rolls_str, info_box=True, max_lines=max_lines
+        )
+        self.ctx.display.draw_hcentered_text(
+            t("Rolls:"), color=theme.highlight_color, bg_color=theme.info_bg_color
+        )
+        menu_offset *= FONT_HEIGHT
+        menu_offset += DEFAULT_PADDING
+        submenu = Menu(
+            self.ctx,
+            [
+                (t("Stats for Nerds"), lambda: MENU_EXIT),
+                (t("Generate Mnemonic"), lambda: MENU_EXIT),
+            ],
+            offset=menu_offset,
+            back_label=BACK_ON_P4,
+        )
+        return submenu.run_loop()[0]
+
     def new_key(self):
         """Create a new key from dice rolls"""
         from krux.settings import ELLIPSIS
@@ -331,27 +357,12 @@ class DiceEntropy(Page):
             entropy = (
                 "".join(self.rolls) if self.num_sides < 10 else "-".join(self.rolls)
             )
-            self.ctx.display.clear()
-            rolls_str = "\n\n%s" % entropy
-            max_lines = TOTAL_LINES - 6  # room for menu
-            menu_offset = self.ctx.display.draw_hcentered_text(
-                rolls_str, info_box=True, max_lines=max_lines
-            )
-            self.ctx.display.draw_hcentered_text(
-                t("Rolls:"), color=theme.highlight_color, bg_color=theme.info_bg_color
-            )
-            menu_offset *= FONT_HEIGHT
-            menu_offset += DEFAULT_PADDING
-            submenu = Menu(
-                self.ctx,
-                [
-                    (t("Stats for Nerds"), lambda: MENU_EXIT),
-                    (t("Generate Mnemonic"), lambda: MENU_EXIT),
-                ],
-                offset=menu_offset,
-                back_label=None,
-            )
-            index, _ = submenu.run_loop()
+            index = self._rolls_menu(entropy)
+            while index > 1:  # Back
+                self.ctx.display.clear()
+                if self.prompt(t("Are you sure?"), self.ctx.display.height() // 2):
+                    return None
+                index = self._rolls_menu(entropy)
             if index == 0:
                 self.stats_for_nerds()
 

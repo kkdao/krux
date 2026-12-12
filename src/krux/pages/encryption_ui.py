@@ -26,12 +26,14 @@ from binascii import hexlify
 from krux.display import DEFAULT_PADDING, FONT_HEIGHT, BOTTOM_PROMPT_LINE
 from krux.krux_settings import t, Settings
 from krux.encryption import QR_CODE_ITER_MULTIPLE
+from krux.kboard import kboard
 from krux import kef
 from krux.themes import theme
 from krux.pages import (
     Page,
     Menu,
     MENU_CONTINUE,
+    BACK_ON_P4,
     ESC_KEY,
     LETTERS,
     UPPERCASE_LETTERS,
@@ -47,6 +49,8 @@ OVERRIDE_MODE = 3
 OVERRIDE_LABEL = 4
 
 ENCRYPTION_KEY_MAX_LEN = 200
+
+STORED_MSG_TIME = 4000  # ms that the P4 boards tell a mnemonic was stored
 
 
 def decrypt_kef(ctx, data):
@@ -224,8 +228,10 @@ class KEFEnvelope(Page):
             return True
         menu_items = [(k, v) for k, v in kef.MODE_NUMBERS.items() if v is not None]
         idx, _ = Menu(
-            self.ctx, [(x[0], lambda: None) for x in menu_items], back_label=None
+            self.ctx, [(x[0], lambda: None) for x in menu_items], back_label=BACK_ON_P4
         ).run_loop()
+        if idx == len(menu_items):  # Back
+            return None
         self.mode_name, self.mode = menu_items[idx]
         self.iv_len = kef.MODE_IVS.get(self.mode, 0)
         return True
@@ -244,8 +250,10 @@ class KEFEnvelope(Page):
             if isinstance(v, dict) and v["mode"] is not None
         ]
         idx, _ = Menu(
-            self.ctx, [(x[0], lambda: None) for x in menu_items], back_label=None
+            self.ctx, [(x[0], lambda: None) for x in menu_items], back_label=BACK_ON_P4
         ).run_loop()
+        if idx == len(menu_items):  # Back
+            return None
         self.version = [v for i, (_, v) in enumerate(menu_items) if i == idx][0]
         self.version_name = kef.VERSIONS[self.version]["name"]
         self.mode = kef.VERSIONS[self.version]["mode"]
@@ -481,7 +489,8 @@ class EncryptionKey(Page):
                 (t("Type Key"), self.load_key),
                 (t("Scan Key QR Code"), self.load_qr_encryption_key),
             ],
-            back_label=None,
+            back_label=BACK_ON_P4,
+            back_status=lambda: None,
         )
         _, key = submenu.run_loop()
 
@@ -652,6 +661,10 @@ class EncryptMnemonic(Page):
                 t("Encrypted mnemonic stored with ID:") + " " + mnemonic_id,
                 highlight_prefix=":",
             )
+            if kboard.is_p4:
+                # It is done, so the way goes on up without a touch
+                self.ctx.input.wait_for_button(False, STORED_MSG_TIME)
+                return
         else:
             self.ctx.display.clear()
             self.ctx.display.draw_centered_text(

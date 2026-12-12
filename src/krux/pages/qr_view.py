@@ -22,7 +22,7 @@
 
 import qrcode
 from embit.wordlists.bip39 import WORDLIST
-from krux.pages import Page, Menu, MENU_CONTINUE, MENU_EXIT, ESC_KEY
+from krux.pages import Page, Menu, MENU_CONTINUE, MENU_EXIT, ESC_KEY, BACK_ON_P4
 from krux.themes import theme, WHITE, BLACK, DARKGREY
 from krux.krux_settings import t
 from krux.settings import THIN_SPACE
@@ -481,7 +481,7 @@ class SeedQRView(Page):
                 lambda: self.save_svg_image(suggested_file_name),
             )
         )
-        submenu = Menu(self.ctx, qr_menu, offset=2 * FONT_HEIGHT, back_label=None)
+        submenu = Menu(self.ctx, qr_menu, offset=2 * FONT_HEIGHT, back_label=BACK_ON_P4)
         submenu.run_loop()
         return MENU_CONTINUE
         # return MENU_EXIT  # Use this to exit QR Viewer after saving
