@@ -77,6 +77,7 @@ class PassphraseEditor(Page):
                     (t("Scan BIP39 Passphrase"), self._load_qr_passphrase),
                 ],
                 disable_statusbar=True,
+                title=t("Passphrase"),
             )
             _, passphrase = submenu.run_loop()
             if passphrase in (ESC_KEY, MENU_EXIT):
@@ -319,6 +320,7 @@ class WalletSettings(Page):
                 ("Testnet", lambda: None),
             ],
             disable_statusbar=True,
+            title=t("Network"),
         )
         index, _ = submenu.run_loop()
         if index == submenu.back_index:
@@ -335,6 +337,7 @@ class WalletSettings(Page):
                 (NAME_MINISCRIPT + " (Experimental)", lambda: MENU_EXIT),
             ],
             disable_statusbar=True,
+            title=t("Policy Type"),
         )
         index, _ = submenu.run_loop()
         if index == submenu.back_index:
@@ -352,6 +355,7 @@ class WalletSettings(Page):
                 ("Taproot - 86 (Experimental)", lambda: P2TR),
             ],
             disable_statusbar=True,
+            title=t("Script Type"),
         )
         index, script_type = submenu.run_loop()
         if index == submenu.back_index:
@@ -368,6 +372,7 @@ class WalletSettings(Page):
                 ("Native Segwit - 48", lambda: P2WSH),
             ],
             disable_statusbar=True,
+            title=t("Script Type"),
         )
         index, script_type = submenu.run_loop()
         if index == len(submenu.menu) - 1:
@@ -383,6 +388,7 @@ class WalletSettings(Page):
                 ("Taproot - P2TR", lambda: P2TR),
             ],
             disable_statusbar=True,
+            title=t("Script Type"),
         )
         index, script_type = submenu.run_loop()
         if index == submenu.back_index:

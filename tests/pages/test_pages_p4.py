@@ -439,3 +439,31 @@ def test_going_back_from_the_dice_is_asked_about_first(mocker, page):
     dice.rolls = ["1"] * 50
     assert dice.new_key() is None
     assert prompt.call_count == 3
+
+
+@pytest.mark.parametrize(
+    "method, title",
+    [
+        ("_coin_type", "Network"),
+        ("_policy_type", "Policy Type"),
+        ("_script_type", "Script Type"),
+        ("_script_type_multisig", "Script Type"),
+        ("_miniscript_type", "Script Type"),
+    ],
+)
+def test_the_wallet_choices_are_headed_by_what_they_choose(mocker, back, method, title):
+    from krux import style_p4
+    from krux.pages import Menu
+    from krux.pages.wallet_settings import WalletSettings
+
+    mocker.patch.object(style_p4, "titles", ["From Storage"])
+    seen = []
+    run_loop = Menu.run_loop
+
+    def look_at(menu, *args, **kwargs):
+        seen.append(menu.look.title)
+        return run_loop(menu, *args, **kwargs)
+
+    mocker.patch.object(Menu, "run_loop", look_at)
+    getattr(WalletSettings(back), method)()
+    assert seen == [title]

@@ -45,9 +45,9 @@ img = image.from_rgb565(W, H, half * H)
 check("size", (img.width(), img.height()) == (W, H))
 check("bytes", img.to_bytes() == half * H)
 
-# half black, half white: L is 0 or 100, so its spread is 50
+# half black, half white: L is 0 or 102 in MaixPy's table, so its spread is 51
 stats = img.get_statistics()
-check("l_stdev", stats.l_stdev() in (49, 50), stats.l_stdev())
+check("l_stdev", stats.l_stdev() in (50, 51), stats.l_stdev())
 check("a_stdev", stats.a_stdev() <= 1, stats.a_stdev())
 check("b_stdev", stats.b_stdev() <= 1, stats.b_stdev())
 
