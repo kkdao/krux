@@ -7,7 +7,8 @@ Only the binding files are rewritten. The libraries under them, bitcoin-core
 secp256k1, uhashlib's crypto folder and qrcodegen, are compiled straight
 from the MaixPy submodule, and so is uUR, whose binding already builds on
 both MicroPythons. Every change made here is mechanical, a renamed call or a
-type declared the new way, so both families of boards keep the same code.
+type declared the new way, so both families of boards keep the same code. The
+one exception is two faults of qrcode.c, see port().
 
 Run it again after the MaixPy pin moves:
     python3 firmware/esp32p4/cmodules/portable/port_from_maixpy.py
@@ -67,6 +68,18 @@ def port(text):
             '#include <math.h>\n#include <stdlib.h>\n#include <string.h>\n#include "py/obj.h"\n',
             1,
         )
+    # qrcode.c copies its input into a buffer on the stack. More than that
+    # buffer holds can never be a QR code, and the last byte of the code was
+    # left out of what it returns.
+    copy = "    memcpy(tempBuffer, bufinfo.buf, bufinfo.len);\n"
+    if copy in text:
+        text = text.replace(
+            copy,
+            "    if (bufinfo.len > sizeof(tempBuffer)) {\n"
+            '        mp_raise_ValueError("Failed to encode");\n'
+            "    }\n" + copy,
+        )
+        text = text.replace("i < bufsize - 1; ++i", "i < bufsize; ++i")
     # the field that holds the variable part is named now
     text = re.sub(r"m_new_obj_var\((\w+), char, ", r"m_new_obj_var(\1, state, char, ", text)
     # error texts are compressed, so a plain literal needs the wrapper

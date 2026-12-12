@@ -17,6 +17,9 @@ static mp_obj_t qrcode_encode(mp_obj_t text_obj) {
     
     uint8_t qrcode[qrcodegen_BUFFER_LEN_MAX];
     uint8_t tempBuffer[qrcodegen_BUFFER_LEN_MAX];
+    if (bufinfo.len > sizeof(tempBuffer)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("Failed to encode"));
+    }
     memcpy(tempBuffer, bufinfo.buf, bufinfo.len);
     bool ok = false;
     bool is_bytes = false;
@@ -40,7 +43,7 @@ static mp_obj_t qrcode_encode(mp_obj_t text_obj) {
     size_t bufsize = (size * size + 7) / 8;
     vstr_t vstr;
     vstr_init_len(&vstr, bufsize);
-    for (size_t i = 0; i < bufsize - 1; ++i) {
+    for (size_t i = 0; i < bufsize; ++i) {
         vstr.buf[i] = qrcode[(i + 1)];
     }
     return mp_obj_new_bytes_from_vstr(&vstr);
@@ -56,6 +59,9 @@ static mp_obj_t qrcode_encode_to_string(mp_obj_t text_obj){
     
     uint8_t qrcode[qrcodegen_BUFFER_LEN_MAX];
     uint8_t tempBuffer[qrcodegen_BUFFER_LEN_MAX];
+    if (bufinfo.len > sizeof(tempBuffer)) {
+        mp_raise_ValueError(MP_ERROR_TEXT("Failed to encode"));
+    }
     memcpy(tempBuffer, bufinfo.buf, bufinfo.len);
     bool ok = false;
     bool is_bytes = false;
