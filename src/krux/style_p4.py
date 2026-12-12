@@ -60,7 +60,6 @@ DARK = (
     grey(6),  # LINE
     grey(30),  # TEXT
     grey(17),  # DIM
-    grey(20),  # LEAD
     grey(13),  # CHEVRON
     grey(9),  # OFF
     grey(2),  # MAIN_TEXT
@@ -78,7 +77,6 @@ LIGHT = (
     rgb(0xC6C6C6),
     grey(3),
     grey(12),
-    grey(11),
     grey(16),
     grey(19),
     grey(31),
@@ -120,7 +118,7 @@ ACCENTS = {
 def use_theme(name):
     """Takes the colours of one of Krux's themes"""
     # pylint: disable=W0601
-    global BG, CARD, LINE, TEXT, DIM, LEAD, CHEVRON, OFF, MAIN_TEXT, RED_TEXT
+    global BG, CARD, LINE, TEXT, DIM, CHEVRON, OFF, MAIN_TEXT, RED_TEXT
     global RED_LINE, PILL_BG, PILL_TEXT, HIGHLIGHT, BATTERY, CHARGE, ACCENT, EDGE
     global PATH, NUMBER
     (
@@ -129,7 +127,6 @@ def use_theme(name):
         LINE,
         TEXT,
         DIM,
-        LEAD,
         CHEVRON,
         OFF,
         MAIN_TEXT,
@@ -152,7 +149,7 @@ use_theme(ThemeSettings.DARK_THEME_NAME)
 MARGIN = 16
 TOP_BAR = 28
 HEAD = 36
-HERO = 78
+HERO = 46
 HERO_LINE = "Load or create a wallet to begin."
 BUTTON = 48
 BIG_BUTTON = 56
@@ -767,7 +764,7 @@ class MenuLook:
             return self.offset + GAP
         if self._has_head():
             return TOP_BAR + 6 + HEAD + GAP
-        if self.menu.ctx.wallet is None:
+        if self.menu.ctx.wallet is None and translated(HERO_LINE):
             return TOP_BAR + HERO
         return TOP_BAR + 12
 
@@ -842,8 +839,9 @@ class MenuLook:
             fill, line, ink = None, RED_LINE, RED_TEXT
         else:
             fill, line, ink = CARD, EDGE, ACCENT
+        tint = TEXT if ink == ACCENT else ink
         if action is None:
-            fill, line, ink = None, EDGE, OFF
+            fill, line, ink, tint = None, EDGE, OFF, OFF
         lcd.box(MARGIN, y, width, height, RADIUS, fill, line)
         icon = icon or ICONS.get(english(label))
         font = lcd.FONT_TITLE if height == BIG_BUTTON else lcd.FONT_LABEL
@@ -852,7 +850,7 @@ class MenuLook:
         x = MARGIN + (width - content) // 2
         middle = y + height // 2
         if icon:
-            lcd.icon(x, middle - ICON // 2, icon, ink)
+            lcd.icon(x, middle - ICON // 2, icon, tint)
             x += ICON + GAP
         lcd.text(x, middle, label, ink, font)
 
@@ -892,15 +890,14 @@ class MenuLook:
         )
 
     def _hero(self):
-        """The opening screen's name, where other menus have a heading"""
-        lcd.text(MARGIN, TOP_BAR + 10 + 16, "Krux", TEXT, lcd.FONT_HERO)
+        """What to do on the opening screen, where other menus have a heading"""
         line = translated(HERO_LINE)
         if not line:
             return
         width = self.menu.ctx.display.width() - 2 * MARGIN
-        lcd.text(
-            MARGIN, TOP_BAR + 10 + 45, fit(line, lcd.FONT_SUB, width), DIM, lcd.FONT_SUB
-        )
+        line = fit(line, lcd.FONT_TITLE, width)
+        x = MARGIN + (width - lcd.text_width(line, lcd.FONT_TITLE)) // 2
+        lcd.text(x, TOP_BAR + HERO // 2 - GAP // 2, line, TEXT, lcd.FONT_TITLE)
 
     def _tiles(self, top, bottom, rows):
         """Rows side by side, two to a line, each a card of its own with
@@ -926,7 +923,7 @@ class MenuLook:
             if any(icons):
                 block = y + (height - BIG_ICON - 8 - 12) // 2
                 if icons[i]:
-                    lcd.icon(x + 12, block, icons[i], LEAD if action else OFF, BIG_ICON)
+                    lcd.icon(x + 12, block, icons[i], TEXT if action else OFF, BIG_ICON)
                 lcd.text(x + 12, block + BIG_ICON + 8 + 6, label, ink, font)
                 if action:
                     lcd.icon(
@@ -966,7 +963,7 @@ class MenuLook:
                 lcd.fill_rectangle(MARGIN + 1, y, width - 2, 1, LINE)
             x = MARGIN + 14
             if icons[i]:
-                lcd.icon(x, middle - size // 2, icons[i], LEAD if action else OFF, size)
+                lcd.icon(x, middle - size // 2, icons[i], TEXT if action else OFF, size)
             room = width - 14 - lead - 14 - 14 - 8
             ink = ACCENT if action else OFF
             if subs[i]:

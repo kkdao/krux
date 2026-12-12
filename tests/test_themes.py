@@ -207,7 +207,7 @@ def test_p4_theme_colors_only_some_parts(p4_ws35):
     buttons, rows, the path and the numbers before words"""
     from krux import style_p4
 
-    plain = ("BG", "CARD", "LINE", "TEXT", "DIM", "LEAD", "HIGHLIGHT", "PILL_TEXT")
+    plain = ("BG", "CARD", "LINE", "TEXT", "DIM", "HIGHLIGHT", "PILL_TEXT")
     style_p4.use_theme("Dark")
     dark = [getattr(style_p4, name) for name in plain]
     for theme in ("Orange", "CypherPunk", "CypherPink"):
