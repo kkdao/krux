@@ -27,6 +27,8 @@ class KBoard:
     """A simple class to organize and cache board related information"""
 
     def __init__(self):
+        # ESP32-P4 touch boards, whose type names start with "p4_"
+        self.is_p4 = board.config["type"].startswith("p4_")
         self.is_amigo = board.config["type"] == "amigo"
         self.is_cube = board.config["type"] == "cube"
         self.is_embed_fire = board.config["type"] == "embed_fire"

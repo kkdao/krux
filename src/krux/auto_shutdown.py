@@ -25,6 +25,7 @@ from krux.krux_settings import Settings
 
 ONE_SECOND = 1000
 from krux.power import power_manager
+from krux.kboard import kboard
 
 
 def seconds_counter(_):
@@ -48,6 +49,14 @@ class AutoShutdown:
         self.time_out = self.shutdown_time
         if self.shutdown_time and self.auto_shutdown_timer is None:
             # Creates a timer in case it does not exist
+            if kboard.is_p4:
+                self.auto_shutdown_timer = Timer(
+                    0,
+                    mode=Timer.PERIODIC,
+                    period=ONE_SECOND,
+                    callback=seconds_counter,
+                )
+                return
             self.auto_shutdown_timer = Timer(
                 Timer.TIMER1,
                 Timer.CHANNEL0,

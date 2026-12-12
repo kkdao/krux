@@ -22,6 +22,7 @@
 import os
 from machine import SDCard
 from krux.settings import SD_PATH
+from krux.kboard import kboard
 
 SIGNED_FILE_SUFFIX = "-signed"
 PSBT_FILE_EXTENSION = ".psbt"
@@ -46,7 +47,10 @@ class SDHandler:
 
     def __enter__(self):
         # try to remount the SDCard, can take up to 500ms
-        SDCard.remount()
+        # (the P4 boards have no SD card support yet, the listing below
+        # then fails as it does with no card in)
+        if not kboard.is_p4:
+            SDCard.remount()
 
         # this will raise an exception if not found (SD not mount)
         os.listdir(SDHandler.PATH_STR % ".")

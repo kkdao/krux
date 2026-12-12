@@ -22,6 +22,7 @@
 
 import board
 from machine import I2C
+from krux.kboard import kboard
 
 
 class I2CBus:
@@ -33,6 +34,13 @@ class I2CBus:
             "I2C_SCL" not in board.config["krux"]["pins"]
             or "I2C_SDA" not in board.config["krux"]["pins"]
         ):
+            return
+        if kboard.is_p4:
+            # The camera driver holds this bus too, so the board's own
+            # module opens it once for both
+            from p4hw import I2C as BoardI2C
+
+            self.i2c = BoardI2C()
             return
         self.i2c = I2C(
             I2C.I2C0,
