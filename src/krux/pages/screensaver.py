@@ -22,6 +22,7 @@
 
 # from . import Page
 from krux.display import SPLASH, FONT_HEIGHT, TOTAL_LINES
+from krux.kboard import kboard
 from krux.themes import theme
 
 
@@ -37,6 +38,10 @@ class ScreenSaver:
         initial_offset = (TOTAL_LINES - len(SPLASH)) // 2
         fg_color = theme.fg_color
         bg_color = theme.bg_color
+        if kboard.is_p4:
+            from krux import style_p4
+
+            fg_color = style_p4.ACCENT
         self.ctx.display.clear()
         button_press = None
         while button_press is None:

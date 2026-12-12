@@ -513,6 +513,8 @@ class Display:
 
             if style_p4.is_message(text, highlight_prefix):
                 return style_p4.draw_message(self, text, color, highlight_prefix)
+            if text is SPLASH:
+                color = style_p4.ACCENT
         lines = self.to_lines(text)
         offset_y = self.get_center_offset_y(len(lines))
 
