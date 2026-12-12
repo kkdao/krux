@@ -1,3 +1,21 @@
+> [!WARNING]
+> # WORK IN PROGRESS. DO NOT USE WITH REAL FUNDS.
+>
+> This branch is an unfinished port of Krux to ESP32-P4 touch boards. It is not a Krux release and it is here for testing and review only.
+>
+> - Seeds stored on the board are not protected from someone who has the board and a USB cable. Flash encryption and secure boot are not set up yet.
+> - Do not use a mnemonic made with these boards' cameras. The randomness checks are not finished for every camera.
+> - Use test mnemonics and testnet only.
+>
+> | Board | State |
+> | --- | --- |
+> | Waveshare 3.5 | Runs, tested by hand |
+> | Guition 4.3 (JC4880P443C) | Runs, being tested |
+> | Waveshare 4.3 | Builds, never run on a board |
+> | Waveshare 5 | Not started |
+>
+> The port lives in [firmware/esp32p4](firmware/esp32p4). For Krux itself go to [selfcustody/krux](https://github.com/selfcustody/krux).
+
 [![created at](https://img.shields.io/github/created-at/selfcustody/krux)](https://github.com/selfcustody/krux/commit/bb8e2d63e031417111ff7cb2b8877c10e19410be)
 [![downloads](https://img.shields.io/github/downloads/selfcustody/krux/total)](https://github.com/selfcustody/krux/releases)
 [![downloads (latest release)](https://img.shields.io/github/downloads/selfcustody/krux/latest/total)](https://github.com/selfcustody/krux/releases)
