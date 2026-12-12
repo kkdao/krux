@@ -195,6 +195,7 @@ class Touch:
 
     def set_regions(self, x_list=None, y_list=None):
         """Set buttons map regions x and y"""
+        self.rects = []
         if x_list:
             if isinstance(x_list, list):
                 self.x_regions = x_list

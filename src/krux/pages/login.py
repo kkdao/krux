@@ -205,6 +205,11 @@ class Login(MnemonicLoader):
         from krux.pages.utils import Utils
 
         self.ctx.display.clear()
+        if kboard.is_p4:
+            from krux.style_p4 import draw_wallet_box
+
+            bottom = draw_wallet_box(self.ctx, wallet_info, key.fingerprint_hex_str())
+            return Menu(self.ctx, menu_items, offset=bottom)
         menu = Menu(
             self.ctx,
             menu_items,

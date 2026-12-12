@@ -268,6 +268,15 @@ class Page:
                 if candidate_fits:
                     display_buffer = candidate
                     break
+        if kboard.is_p4:
+            from krux.style_p4 import draw_keypad_head
+
+            draw_keypad_head(
+                self.ctx,
+                swipe_hint if show_swipe_hint else title,
+                buffer_title or display_buffer,
+            )
+            return
         if buffer_title:
             self.ctx.display.draw_hcentered_text(buffer_title, offset_y)
         if buffer_fits:
@@ -293,6 +302,10 @@ class Page:
         in the specified format
         """
 
+        style_p4 = None
+        if kboard.is_p4:
+            from krux import style_p4
+
         # Precompute display-related values
         display_width = self.ctx.display.width()
         display_height = self.ctx.display.height()
@@ -309,18 +322,40 @@ class Page:
             qr_offset_val += FONT_HEIGHT
             subtitle_template = "{} / {}"
             tit_len = 1
+        elif kboard.is_p4 and style_p4.is_plain(title):
+            lines = style_p4.wrap(
+                title, lcd.FONT_TITLE, display_width - 2 * style_p4.MARGIN
+            )
+            style_p4.draw_centered_lines(
+                self.ctx, lines, qr_offset_val, mark=highlight_prefix
+            )
+            tit_len = len(lines)
         else:
             # Draws permanent title
             tit_len = self.ctx.display.draw_hcentered_text(
                 title, qr_offset_val, highlight_prefix=highlight_prefix
             )
         cursor_y = qr_offset_val + tit_len * FONT_HEIGHT
+        toggle_brightness = TOGGLE_BRIGHTNESS
+        if kboard.is_p4:
+            # no buttons on these boards: a swipe up or down does it
+            toggle_brightness = (SWIPE_UP, SWIPE_DOWN)
         if cursor_y < BOTTOM_LINE and is_portrait:
             cursor_y += BOTTOM_LINE
             cursor_y //= 2
-            self.ctx.display.draw_hcentered_text(
-                t("PAGE to toggle brightness"), cursor_y, theme.frame_color
-            )
+            if kboard.is_p4:
+                hint = style_p4.wrap(
+                    t("Swipe up or down to toggle brightness"),
+                    lcd.FONT_SUB,
+                    display_width - 2 * style_p4.MARGIN,
+                )
+                style_p4.draw_centered_lines(
+                    self.ctx, hint, cursor_y, style_p4.DIM, lcd.FONT_SUB
+                )
+            else:
+                self.ctx.display.draw_hcentered_text(
+                    t("PAGE to toggle brightness"), cursor_y, theme.frame_color
+                )
 
         code_generator = to_qr_codes(data, qr_data_width, qr_format)
         qr_foreground = WHITE if theme.bg_color == WHITE else None
@@ -364,7 +399,7 @@ class Page:
             # Button processing
             btn = self.ctx.input.wait_for_button(num_parts == 1)
 
-            if btn in TOGGLE_BRIGHTNESS:
+            if btn in toggle_brightness:
                 if qr_foreground == WHITE:
                     qr_foreground = DARKGREY
                 elif qr_foreground is None:
@@ -393,6 +428,17 @@ class Page:
         word_list = ["{:>2}. {}".format(i + 1, word) for i, word in enumerate(words)]
         if is_double_mnemonic(mnemonic):
             suffix += "*"
+        if kboard.is_p4:
+            from krux.style_p4 import draw_words
+
+            self.ctx.display.clear()
+            draw_words(
+                self.ctx,
+                "{} {}".format(title or "BIP39", suffix).strip(),
+                fingerprint,
+                words,
+            )
+            return
         if fingerprint:
             fingerprint = "\n" + fingerprint
         header = (
@@ -447,6 +493,10 @@ class Page:
 
     def prompt(self, text, offset_y=0, highlight_prefix=""):
         """Prompts user to answer Yes or No"""
+        if kboard.is_p4:
+            from krux.style_p4 import prompt
+
+            return prompt(self.ctx, text, offset_y, highlight_prefix)
         lines = self.ctx.display.to_lines(text)
         offset_y -= (len(lines) - 1) * FONT_HEIGHT
         self.ctx.display.draw_hcentered_text(
@@ -701,13 +751,6 @@ class Menu:
         if back_label:
             back_label = t("Back") if back_label == "Back" else back_label
             self.menu += [("< " + back_label, back_status)]
-        # The P4 boards draw a menu in their own look, unless it sits below
-        # something its page drew first
-        self.look = None
-        if kboard.is_p4 and offset is None:
-            from krux.style_p4 import MenuLook
-
-            self.look = MenuLook(self, bool(back_label), title)
         self.disable_statusbar = disable_statusbar or (
             self.ctx.wallet is None and not kboard.has_battery
         )
@@ -719,6 +762,17 @@ class Menu:
             # Always disable status bar if menu has non standard offset
             self.disable_statusbar = True
             self.menu_offset = offset if offset >= 0 else DEFAULT_PADDING
+        # The P4 boards draw a menu in their own look
+        self.look = None
+        if kboard.is_p4:
+            from krux.style_p4 import MenuLook
+
+            self.look = MenuLook(
+                self,
+                bool(back_label),
+                title,
+                None if offset is None else self.menu_offset,
+            )
         if self.look:
             self.menu_view = ListView(self.look.items, self.look.page_size)
             return
@@ -806,6 +860,8 @@ class Menu:
             self.draw_status_bar()
             self.ctx.input.reset_ios_state()
             if start_from_submenu:
+                if self.look:
+                    self.ctx.input.touch.clear_regions()
                 status = self._clicked_item(selected_item_index)
                 if status != MENU_CONTINUE:
                     return (self._menu_index(selected_item_index), status)

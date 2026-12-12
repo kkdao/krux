@@ -80,7 +80,8 @@ ROW_MIN = 44
 ROW = 48
 ROW_TALL = 56
 ROW_SUB = 62
-ROW_FILL = 72
+ROW_BIG = 60
+TILE_MIN = 56
 BIG_ICON = 22
 RADIUS = 9
 ICON = 17
@@ -94,6 +95,8 @@ RED_ITEM = 3
 ROLES = {
     "Load Mnemonic": MAIN_ITEM,
     "Sign": MAIN_ITEM,
+    "Load Wallet": MAIN_ITEM,
+    "Continue": MAIN_ITEM,
     "New Mnemonic": GHOST_ITEM,
     "Shutdown": RED_ITEM,
     "Reboot": RED_ITEM,
@@ -136,6 +139,12 @@ ICONS = {
     "Descriptor Addresses": "qr-code",
     "Remove Mnemonic": "delete",
     "Via Words": "pen-line",
+    "QR Code": "scan-qr-code",
+    "Words": "pen-line",
+    "Other Formats": "file-text",
+    "Load Wallet": "check",
+    "Continue": "check",
+    "Wallet Options": "sliders-horizontal",
 }
 
 # A second, dimmer line under a row's label, by the English title of the
@@ -209,25 +218,251 @@ def draw_top_bar(ctx):
         )
 
 
+LINE_HEIGHT = 24
+
+KEY = 0
+KEY_DEL = 1
+KEY_ESC = 2
+KEY_GO = 3
+KEY_MORE = 4
+
+
+def wrap(text, font, width):
+    """The text as lines no wider than width, broken at spaces and at the
+    line ends it already has"""
+    if isinstance(text, list):
+        return text
+    lines = []
+    for part in text.split("\n"):
+        line = ""
+        for word in part.split(" "):
+            trial = word if not line else line + " " + word
+            if lcd.text_width(trial, font) <= width:
+                line = trial
+                continue
+            if line:
+                lines.append(line)
+            # a word wider than a line is cut where it stops fitting
+            while lcd.text_width(word, font) > width:
+                cut = len(word) - 1
+                while cut > 1 and lcd.text_width(word[:cut], font) > width:
+                    cut -= 1
+                lines.append(word[:cut])
+                word = word[cut:]
+            line = word
+        lines.append(line)
+    return lines
+
+
+def draw_centered_lines(ctx, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark=""):
+    """Lines of text, each in the middle of the screen, the first one's
+    row starting at y. A line that holds mark is drawn in the highlight
+    colour up to the end of mark."""
+    width = ctx.display.width()
+    for i, line in enumerate(lines):
+        if not line:
+            continue
+        x = max((width - lcd.text_width(line, font)) // 2, 0)
+        middle = y + i * LINE_HEIGHT + LINE_HEIGHT // 2
+        lcd.text(x, middle, line, color, font)
+        if mark and mark in line:
+            lcd.text(x, middle, line[: line.find(mark) + len(mark)], PILL_TEXT, font)
+
+
+def is_plain(text):
+    """True for short lines a person reads. False when a line is long
+    enough to be an address or a key, which stay in the font where every
+    letter is as wide as the next"""
+    return all(len(line) <= 34 for line in text.split("\n"))
+
+
+def draw_wallet_box(ctx, info, fingerprint):
+    """The card with a wallet's details, as lines in the middle. Returns
+    where it ends."""
+    lines = [line for line in info.split("\n") if line]
+    top = 10
+    height = (len(lines) + 1) * 23 + 14
+    lcd.box(MARGIN, top, ctx.display.width() - 2 * MARGIN, height, RADIUS, CARD, LINE)
+    width = ctx.display.width()
+    y = top + 7 + 11
+    size = lcd.text_width(fingerprint, lcd.FONT_DATA) + 19
+    lcd.icon((width - size) // 2, y - 6, "fingerprint-pattern", DIM, 13)
+    lcd.text((width - size) // 2 + 19, y, fingerprint, PILL_TEXT, lcd.FONT_DATA)
+    for line in lines:
+        y += 23
+        font = lcd.FONT_LABEL
+        if "m/" in line:
+            # the arrow Krux puts before a path is not in this font
+            line = line[line.find("m/") :]
+            font = lcd.FONT_DATA
+        line = fit(line, font, width - 4 * MARGIN)
+        lcd.text((width - lcd.text_width(line, font)) // 2, y, line, TEXT, font)
+    return top + height
+
+
+def pair_buttons(ctx, left, right):
+    """Two buttons side by side at the bottom of the screen, the right one
+    the main one. Returns where they start."""
+    width = ctx.display.width()
+    y = ctx.display.height() - MARGIN - BUTTON
+    half = (width - 2 * MARGIN - GAP) // 2
+    lcd.box(MARGIN, y, half, BUTTON, RADIUS, CARD, LINE)
+    left = fit(left, lcd.FONT_LABEL, half - 16)
+    lcd.text(
+        MARGIN + (half - lcd.text_width(left, lcd.FONT_LABEL)) // 2,
+        y + BUTTON // 2,
+        left,
+        TEXT,
+        lcd.FONT_LABEL,
+    )
+    x = width - MARGIN - half
+    lcd.box(x, y, half, BUTTON, RADIUS, MAIN_BG)
+    right = fit(right, lcd.FONT_LABEL, half - 16)
+    lcd.text(
+        x + (half - lcd.text_width(right, lcd.FONT_LABEL)) // 2,
+        y + BUTTON // 2,
+        right,
+        MAIN_TEXT,
+        lcd.FONT_LABEL,
+    )
+    return y
+
+
+def prompt(ctx, text, offset_y=0, highlight_prefix=""):
+    """Asks Yes or No: the question where Krux puts it, the two answers as
+    buttons at the bottom. Returns True for Yes."""
+    from krux.input import BUTTON_TOUCH
+
+    width = ctx.display.width()
+    lines = wrap(text, lcd.FONT_TITLE, width - 2 * MARGIN)
+    top = pair_buttons(ctx, t("No"), t("Yes"))
+    # as in Krux, a question of several lines grows upwards from its place
+    y = offset_y - (len(lines) - 1) * LINE_HEIGHT
+    y = max(min(y, top - GAP - len(lines) * LINE_HEIGHT), 0)
+    draw_centered_lines(ctx, lines, y, mark=highlight_prefix)
+    touch = ctx.input.touch
+    while True:
+        # the left half answers No, the right half Yes
+        touch.set_regions([0, width // 2, width], [top - GAP, ctx.display.height()])
+        if ctx.input.wait_for_button() == BUTTON_TOUCH:
+            answer = bool(touch.current_index())
+            touch.clear_regions()
+            return answer
+
+
+def draw_keypad_head(ctx, title, field):
+    """Above a keypad: what is being asked for, and what was typed so far
+    in a box"""
+    width = ctx.display.width()
+    room = width - 2 * MARGIN
+    lcd.text(MARGIN, 16, fit(title, lcd.FONT_LABEL, room), DIM, lcd.FONT_LABEL)
+    lcd.box(MARGIN, 30, room, 44, RADIUS, CARD, LINE)
+    shown = field
+    room -= 28
+    if lcd.text_width(shown, lcd.FONT_TITLE) > room:
+        # the end of what was typed is what matters
+        while shown and lcd.text_width("…" + shown, lcd.FONT_TITLE) > room:
+            shown = shown[1:]
+        shown = "…" + shown
+    end = MARGIN + 12 + lcd.text(MARGIN + 12, 52, shown, TEXT, lcd.FONT_TITLE)
+    lcd.fill_rectangle(end + 3, 43, 2, 18, PILL_TEXT)
+
+
+def draw_key(x, y, width, height, label, kind=KEY, usable=True):
+    """One key of a keypad, in the cell Krux's own layout gives it"""
+    middle = y + height // 2
+    if not usable:
+        font = lcd.FONT_TITLE
+        lcd.text(
+            x + (width - lcd.text_width(label, font)) // 2, middle, label, OFF, font
+        )
+        return
+    fill, line, ink, font = CARD, LINE, TEXT, lcd.FONT_TITLE
+    if kind == KEY_GO:
+        fill, line, ink, font = MAIN_BG, None, MAIN_TEXT, lcd.FONT_LABEL
+    elif kind == KEY_ESC:
+        fill, line, ink, font = None, RED_LINE, RED_TEXT, lcd.FONT_LABEL
+    elif kind == KEY_MORE:
+        fill, line, ink, font = None, LINE, PILL_TEXT, lcd.FONT_LABEL
+    lcd.box(x + 2, y + 2, width - 4, height - 4, 7, fill, line)
+    if kind == KEY_DEL:
+        lcd.icon(x + (width - ICON) // 2, middle - ICON // 2, "delete", ink)
+        return
+    label = fit(label, font, width - 8)
+    lcd.text(x + (width - lcd.text_width(label, font)) // 2, middle, label, ink, font)
+
+
+def draw_words(ctx, title, fingerprint, words):
+    """The words of a mnemonic on one screen: numbered, in two columns
+    inside a card, the first half on the left. Room is left below for the
+    question or the button that follows."""
+    width = ctx.display.width()
+    lcd.text(MARGIN, 22, fit(title, lcd.FONT_TITLE, width // 2), TEXT, lcd.FONT_TITLE)
+    if fingerprint:
+        fingerprint = fingerprint[-8:]
+        x = width - MARGIN - lcd.text_width(fingerprint, lcd.FONT_DATA)
+        lcd.text(x, 22, fingerprint, PILL_TEXT, lcd.FONT_DATA)
+        lcd.icon(x - 17, 22 - 6, "fingerprint-pattern", DIM, 13)
+    top = 40
+    bottom = ctx.display.height() - MARGIN - BUTTON - GAP - LINE_HEIGHT - GAP
+    lcd.box(MARGIN, top, width - 2 * MARGIN, bottom - top, RADIUS, CARD, LINE)
+    rows = (len(words) + 1) // 2
+    if not rows:
+        return
+    column = (width - 2 * MARGIN) // 2
+    lcd.fill_rectangle(MARGIN + column, top + 10, 1, bottom - top - 20, LINE)
+    room = bottom - top - 12
+    font = lcd.FONT_TITLE if room // rows >= 36 else lcd.FONT_LABEL
+    for i, word in enumerate(words):
+        x = MARGIN + (i // rows) * column + 10
+        middle = top + 6 + (i % rows) * room // rows + room // rows // 2
+        number = str(i + 1)
+        lcd.text(
+            x + 18 - lcd.text_width(number, lcd.FONT_DATA),
+            middle,
+            number,
+            DIM,
+            lcd.FONT_DATA,
+        )
+        lcd.text(x + 26, middle, fit(word, font, column - 26 - 16), TEXT, font)
+
+
 class MenuLook:
     """Draws one Menu and tells the touch code where its items are"""
 
-    def __init__(self, menu, has_back, title=None):
+    def __init__(self, menu, has_back, title=None, offset=None):
         self.menu = menu
         self.has_back = has_back
-        if title is None and titles:
+        # A menu below something its page drew first starts at offset, has
+        # no top bar and no heading, and its way back is a button at the
+        # bottom
+        self.offset = offset
+        if offset is not None:
+            title = None
+        elif title is None and titles:
             title = titles[-1]
         self.title = title
         # The last entry of a menu with a way back is that way back. It is
         # drawn as the arrow in the heading, on every page of the menu.
         self.items = menu.menu[:-1] if has_back else menu.menu
+        self.rows_per_page = 1
+        # rows too many to keep their text big go side by side, as tiles
+        self.tiles = False
         self.page_size = self._page_size()
 
     def _has_head(self):
+        if self.offset is not None:
+            return False
         return self.has_back or self.title is not None
+
+    def _back_below(self):
+        """The way back is a button at the bottom, not an arrow"""
+        return self.offset is not None and self.has_back
 
     def _first_y(self):
         """Where the items start, below the top bar and the heading"""
+        if self.offset is not None:
+            return self.offset + GAP
         if self._has_head():
             return TOP_BAR + 6 + HEAD + GAP
         if self.menu.ctx.wallet is None:
@@ -235,9 +470,9 @@ class MenuLook:
         return TOP_BAR + 12
 
     def _button_height(self):
-        if not self._has_head() and self.menu.ctx.wallet is not None:
-            return BIG_BUTTON
-        return BUTTON
+        if self._has_head() or self.offset is not None:
+            return BUTTON
+        return BIG_BUTTON
 
     def _sub(self, label):
         """The second line of a row, or None"""
@@ -262,14 +497,31 @@ class MenuLook:
         if buttons:
             top += GAP
         bottom = self.menu.ctx.display.height() - MARGIN
+        if self._back_below():
+            reds += 1
         if reds:
             bottom -= reds * (RED_BUTTON + GAP) + GAP
-        smallest = ROW_MIN
+        room = bottom - top
         if any(self._sub(item[0]) for item in self.items):
-            smallest = ROW_SUB
-        return buttons + reds + max((bottom - top) // smallest, 1)
+            fit_rows = room // ROW_SUB
+        elif rows * ROW_BIG <= room:
+            fit_rows = rows
+        elif not all(
+            english(item[0]) in ICONS
+            for item in self.items
+            if ROLES.get(english(item[0]), ROW_ITEM) == ROW_ITEM
+        ):
+            # names made at run time (files, addresses) need the whole width
+            fit_rows = room // ROW_MIN
+        else:
+            # two columns, so the text stays as big as in a short menu
+            self.tiles = True
+            fit_rows = 2 * ((room + GAP) // (TILE_MIN + GAP))
+        # how many rows a full page holds: a page with fewer keeps their size
+        self.rows_per_page = min(max(fit_rows, 1), rows)
+        return buttons + reds + self.rows_per_page
 
-    def _button(self, y, height, item, role):
+    def _button(self, y, height, item, role, icon=None):
         """One button across the screen, its icon and label in the middle"""
         label, action = item
         width = self.menu.ctx.display.width() - 2 * MARGIN
@@ -282,7 +534,7 @@ class MenuLook:
         if action is None:
             fill, line, ink = None, LINE, OFF
         lcd.box(MARGIN, y, width, height, RADIUS, fill, line)
-        icon = ICONS.get(english(label))
+        icon = icon or ICONS.get(english(label))
         font = lcd.FONT_TITLE if height == BIG_BUTTON else lcd.FONT_LABEL
         label = fit(label, font, width - 3 * MARGIN)
         content = lcd.text_width(label, font) + (ICON + GAP if icon else 0)
@@ -322,7 +574,11 @@ class MenuLook:
 
     def _is_opening(self):
         """The first menu of all, before a wallet is loaded"""
-        return not self._has_head() and self.menu.ctx.wallet is None
+        return (
+            self.offset is None
+            and not self._has_head()
+            and self.menu.ctx.wallet is None
+        )
 
     def _hero(self):
         """The opening screen's name, where other menus have a heading"""
@@ -335,27 +591,63 @@ class MenuLook:
             MARGIN, TOP_BAR + 10 + 45, fit(line, lcd.FONT_SUB, width), DIM, lcd.FONT_SUB
         )
 
+    def _tiles(self, top, bottom, rows):
+        """Rows side by side, two to a line, each a card of its own with
+        its icon above its label. Returns where each one is."""
+        full = self.menu.ctx.display.width() - 2 * MARGIN
+        count = max(len(rows), self.rows_per_page)
+        lines = (count + 1) // 2
+        height = (bottom - top - (lines - 1) * GAP) // lines
+        half = (full - GAP) // 2
+        icons = [ICONS.get(english(item[0])) for item in rows]
+        places = []
+        for i, (label, action) in enumerate(rows):
+            x = MARGIN + (i % 2) * (half + GAP)
+            y = top + (i // 2) * (height + GAP)
+            # the odd one out at the end takes the whole line
+            width = full if i % 2 == 0 and i == len(rows) - 1 else half
+            lcd.box(x, y, width, height, RADIUS, CARD if action else None, LINE)
+            ink = TEXT if action else OFF
+            font = lcd.FONT_TITLE
+            if lcd.text_width(label, font) > width - 24:
+                font = lcd.FONT_LABEL
+            label = fit(label, font, width - 24)
+            if any(icons):
+                block = y + (height - BIG_ICON - 8 - 12) // 2
+                if icons[i]:
+                    lcd.icon(x + 12, block, icons[i], LEAD if action else OFF, BIG_ICON)
+                lcd.text(x + 12, block + BIG_ICON + 8 + 6, label, ink, font)
+                if action:
+                    lcd.icon(
+                        x + width - 12 - 14, block + 4, "chevron-right", CHEVRON, 14
+                    )
+            else:
+                lcd.text(x + 12, y + height // 2, label, ink, font)
+            places.append((x, y, x + width, y + height))
+        return places
+
     def _rows(self, top, bottom, rows):
         """The card of rows. Returns where each row is."""
+        if self.tiles:
+            return self._tiles(top, bottom, rows)
         width = self.menu.ctx.display.width() - 2 * MARGIN
         subs = [self._sub(item[0]) for item in rows]
-        if any(subs):
-            tallest = ROW_SUB
-        elif self._is_opening() or self._has_head():
-            tallest = ROW_TALL if len(rows) <= 4 else ROW
-        else:
-            # the menu of a loaded wallet fills its screen
-            tallest = ROW_FILL
-        height = max(min((bottom - top) // len(rows), tallest), 1)
-        big = height >= 60 and not any(subs)
+        # The rows share all the room there is, so a page ends at the bottom
+        # edge. The last page of a long menu may hold fewer rows, which keep
+        # the size they have on the pages before it.
+        count = max(len(rows), self.rows_per_page)
+        room_y = bottom - top
+        big = room_y // count >= ROW_BIG
         font = lcd.FONT_TITLE if big else lcd.FONT_LABEL
         size = BIG_ICON if big else ICON
-        lcd.box(MARGIN, top, width, height * len(rows), RADIUS, CARD, LINE)
+        edges = [top + i * room_y // count for i in range(len(rows) + 1)]
+        lcd.box(MARGIN, top, width, edges[-1] - top, RADIUS, CARD, LINE)
         icons = [ICONS.get(english(item[0])) for item in rows]
         lead = size + 12 if any(icons) else 0
         places = []
         for i, (label, action) in enumerate(rows):
-            y = top + i * height
+            y = edges[i]
+            height = edges[i + 1] - y
             middle = y + height // 2
             if i:
                 lcd.fill_rectangle(MARGIN + 1, y, width - 2, 1, LINE)
@@ -365,10 +657,10 @@ class MenuLook:
             room = width - 14 - lead - 14 - 14 - 8
             ink = TEXT if action else OFF
             if subs[i]:
-                lcd.text(x + lead, middle - 9, fit(label, font, room), ink, font)
+                lcd.text(x + lead, middle - 10, fit(label, font, room), ink, font)
                 lcd.text(
                     x + lead,
-                    middle + 10,
+                    middle + 11,
                     fit(subs[i], lcd.FONT_SUB, room),
                     DIM if action else OFF,
                     lcd.FONT_SUB,
@@ -390,13 +682,23 @@ class MenuLook:
         roles = self._roles(view)
         places = [None] * len(view)
 
-        draw_top_bar(ctx)
+        if self.offset is None:
+            draw_top_bar(ctx)
         if self._has_head():
             self._head()
         elif self._is_opening():
             self._hero()
 
         bottom = ctx.display.height() - MARGIN
+        back_place = (0, TOP_BAR, MARGIN + HEAD + 12, TOP_BAR + 6 + HEAD + GAP)
+        if self._back_below():
+            bottom -= RED_BUTTON
+            label = self.menu.menu[-1][0]
+            if label.startswith("< "):
+                label = label[2:]
+            self._button(bottom, RED_BUTTON, (label, True), GHOST_ITEM, "chevron-left")
+            back_place = (MARGIN, bottom, width - MARGIN, bottom + RED_BUTTON)
+            bottom -= GAP
         for i in range(len(view) - 1, -1, -1):
             if roles[i] == RED_ITEM:
                 bottom -= RED_BUTTON
@@ -411,12 +713,6 @@ class MenuLook:
         first_y = self._first_y()
         button = self._button_height()
         y = first_y
-        if self._is_opening():
-            # The opening menu fills the screen: what can be touched sits
-            # at the bottom, under the thumb, and spare room goes above it
-            need = buttons * (button + GAP) + (GAP if buttons else 0)
-            need += len(rows) * (ROW_TALL if len(rows) <= 4 else ROW)
-            y = max(y, bottom - need)
         for i, item in enumerate(view):
             if roles[i] in (MAIN_ITEM, GHOST_ITEM):
                 self._button(y, button, item, roles[i])
@@ -431,6 +727,6 @@ class MenuLook:
                 places[i] = place
 
         if self.has_back:
-            # the arrow answers as the entry after the last one in view
-            places.append((0, TOP_BAR, MARGIN + HEAD + 12, TOP_BAR + 6 + HEAD + GAP))
+            # the way back answers as the entry after the last one in view
+            places.append(back_place)
         ctx.input.touch.set_rects(places)

@@ -167,7 +167,27 @@ class Keypad:
                     key = self.keysets[self._move_keyset_index()][:3]
                     custom_color = theme.toggle_color
 
-                if key is not None:
+                if key is not None and kboard.is_p4:
+                    from krux.style_p4 import draw_key
+
+                    kind = 0
+                    if key_index >= len(self.keys):
+                        kind = [
+                            self.del_index,
+                            self.esc_index,
+                            self.go_index,
+                            self.more_index,
+                        ].index(key_index) + 1
+                    draw_key(
+                        x,
+                        y,
+                        self.layout.key_h_spacing,
+                        self.layout.key_v_spacing,
+                        key,
+                        kind,
+                        kind > 0 or key in self.possible_keys,
+                    )
+                elif key is not None:
                     offset_x = x
                     key_offset_x = (
                         self.layout.key_h_spacing - lcd.string_width_px(key)
