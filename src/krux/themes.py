@@ -134,13 +134,6 @@ class Theme:
         if kboard.is_amigo:
             # Amigo has darker grays, so we will use a lighter one
             self.info_bg_color = THEMES[current_theme]["disabled"]
-        if kboard.is_p4 and self.bg_color == BLACK:
-            # the P4 look's own dark background, and its card colour for
-            # the boxes pages draw
-            from krux.style_p4 import BG, CARD
-
-            self.bg_color = BG
-            self.info_bg_color = CARD
         self.fg_color = THEMES[current_theme]["foreground"]
         self.frame_color = THEMES[current_theme]["frame"]
         self.disabled_color = THEMES[current_theme]["disabled"]
@@ -150,6 +143,15 @@ class Theme:
         self.toggle_color = THEMES[current_theme]["toggle"]
         self.error_color = THEMES[current_theme]["error"]
         self.highlight_color = THEMES[current_theme]["highlight"]
+        if kboard.is_p4:
+            # the P4 look has its own shades for each theme, and its card
+            # colour is for the boxes pages draw
+            from krux import style_p4
+
+            style_p4.use_theme(current_theme)
+            self.bg_color = style_p4.BG
+            self.info_bg_color = style_p4.CARD
+            self.highlight_color = style_p4.HIGHLIGHT
 
 
 theme = Theme()

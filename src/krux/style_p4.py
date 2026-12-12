@@ -34,7 +34,7 @@ Sizes are for a screen 320 pixels wide.
 import time
 import lcd
 from krux.kboard import kboard
-from krux.krux_settings import Settings, t, locale_control
+from krux.krux_settings import Settings, ThemeSettings, t, locale_control
 
 
 def grey(level):
@@ -51,25 +51,153 @@ def rgb(color):
     return ((value & 0xFF) << 8) | (value >> 8)
 
 
-BG = grey(3)
-CARD = grey(4)
-LINE = grey(6)
-TEXT = grey(30)
-DIM = grey(17)
-LEAD = grey(20)
-CHEVRON = grey(13)
-OFF = grey(9)
-MAIN_BG = grey(30)
-MAIN_TEXT = grey(2)
-RED_TEXT = rgb(0xE9706F)
-RED_LINE = rgb(0x6A3030)
-PILL_BG = rgb(0x3A2A10)
-PILL_TEXT = rgb(0xF5B942)
-# Krux's own highlight colour (LIGHTBLUE in themes.py). Yellow is kept for
-# what asks for care, such as a test network.
-HIGHLIGHT = 0xBD0E
-BATTERY = grey(25)
-CHARGE = rgb(0x34D399)
+# The look's colours for each of Krux's themes, in the order use_theme takes
+# them. Yellow is kept for what asks for care, such as a test network.
+PALETTES = {
+    ThemeSettings.DARK_THEME_NAME: (
+        grey(3),  # BG
+        grey(4),  # CARD
+        grey(6),  # LINE
+        grey(30),  # TEXT
+        grey(17),  # DIM
+        grey(20),  # LEAD
+        grey(13),  # CHEVRON
+        grey(9),  # OFF
+        grey(30),  # MAIN_BG
+        grey(2),  # MAIN_TEXT
+        rgb(0xE9706F),  # RED_TEXT
+        rgb(0x6A3030),  # RED_LINE
+        rgb(0x3A2A10),  # PILL_BG
+        rgb(0xF5B942),  # PILL_TEXT
+        0xBD0E,  # HIGHLIGHT, LIGHTBLUE in themes.py
+        grey(25),  # BATTERY
+        rgb(0x34D399),  # CHARGE
+    ),
+    # The background is plain white, which pages with QR codes look for
+    ThemeSettings.LIGHT_THEME_NAME: (
+        0xFFFF,
+        rgb(0xEFEFEF),
+        rgb(0xC6C6C6),
+        grey(3),
+        grey(12),
+        grey(11),
+        grey(16),
+        grey(19),
+        grey(4),
+        grey(31),
+        rgb(0xB3261E),
+        rgb(0xE0A09C),
+        rgb(0xFBE3B0),
+        rgb(0x7A4A00),
+        rgb(0x1A56C4),
+        grey(8),
+        rgb(0x12875A),
+    ),
+    ThemeSettings.ORANGE_THEME_NAME: (
+        grey(2),
+        rgb(0x2A1D0C),
+        rgb(0x4A3314),
+        rgb(0xFFA500),
+        rgb(0xB97E24),
+        rgb(0xD08C20),
+        rgb(0x94651F),
+        rgb(0x6B4A1A),
+        rgb(0xFFA500),
+        grey(2),
+        rgb(0xFF6B66),
+        rgb(0x7A3030),
+        rgb(0x4A4406),
+        rgb(0xFFF04A),
+        rgb(0xFFF1DC),
+        rgb(0xD08C20),
+        rgb(0x34D399),
+    ),
+    ThemeSettings.GREEN_THEME_NAME: (
+        grey(1),
+        rgb(0x08200E),
+        rgb(0x10401C),
+        rgb(0x00FF00),
+        rgb(0x22A83A),
+        rgb(0x22C040),
+        rgb(0x1C8030),
+        rgb(0x185C26),
+        rgb(0x00FF00),
+        grey(1),
+        rgb(0xFF6B66),
+        rgb(0x7A3030),
+        rgb(0x3A2A10),
+        rgb(0xF5B942),
+        rgb(0x00FFFF),
+        rgb(0x22C040),
+        rgb(0x00FF00),
+    ),
+    ThemeSettings.PINK_THEME_NAME: (
+        grey(2),
+        rgb(0x281428),
+        rgb(0x4A2448),
+        rgb(0xFF9CFF),
+        rgb(0xB468B0),
+        rgb(0xD070CC),
+        rgb(0x8E4E8A),
+        rgb(0x68386A),
+        rgb(0xFF9CFF),
+        grey(2),
+        rgb(0xFF6B66),
+        rgb(0x7A3030),
+        rgb(0x3A2A10),
+        rgb(0xF5B942),
+        rgb(0xFF50FF),
+        rgb(0xD070CC),
+        rgb(0x34D399),
+    ),
+}
+
+(
+    BG,
+    CARD,
+    LINE,
+    TEXT,
+    DIM,
+    LEAD,
+    CHEVRON,
+    OFF,
+    MAIN_BG,
+    MAIN_TEXT,
+    RED_TEXT,
+    RED_LINE,
+    PILL_BG,
+    PILL_TEXT,
+    HIGHLIGHT,
+    BATTERY,
+    CHARGE,
+) = PALETTES[ThemeSettings.DARK_THEME_NAME]
+
+
+def use_theme(name):
+    """Takes the colours of one of Krux's themes"""
+    # pylint: disable=W0603
+    global BG, CARD, LINE, TEXT, DIM, LEAD, CHEVRON, OFF, MAIN_BG, MAIN_TEXT
+    global RED_TEXT, RED_LINE, PILL_BG, PILL_TEXT, HIGHLIGHT, BATTERY, CHARGE
+    (
+        BG,
+        CARD,
+        LINE,
+        TEXT,
+        DIM,
+        LEAD,
+        CHEVRON,
+        OFF,
+        MAIN_BG,
+        MAIN_TEXT,
+        RED_TEXT,
+        RED_LINE,
+        PILL_BG,
+        PILL_TEXT,
+        HIGHLIGHT,
+        BATTERY,
+        CHARGE,
+    ) = PALETTES[name]
+
 
 MARGIN = 16
 TOP_BAR = 28
@@ -260,11 +388,12 @@ def wrap(text, font, width):
 
 
 def draw_centered_lines(
-    display, lines, y, color=TEXT, font=lcd.FONT_TITLE, mark="", step=LINE_HEIGHT
+    display, lines, y, color=None, font=lcd.FONT_TITLE, mark="", step=LINE_HEIGHT
 ):
     """Lines of text, each in the middle of the screen, the first one's
     row starting at y. A line that holds mark is drawn in the highlight
     colour up to the end of mark."""
+    color = TEXT if color is None else color
     width = display.width()
     for i, line in enumerate(lines):
         if not line:
@@ -301,7 +430,7 @@ def is_message(text, mark=""):
     return all(len(word) <= 20 for word in text.replace("\n", " ").split(" "))
 
 
-def draw_message(display, text, color=TEXT, mark=""):
+def draw_message(display, text, color=None, mark=""):
     """A message in the middle of the screen, larger when it is short.
     Returns how many of Krux's text rows it takes."""
     width, height = display.width(), display.height()

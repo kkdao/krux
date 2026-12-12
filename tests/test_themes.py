@@ -143,3 +143,57 @@ def test_amigo_uses_disabled_color_for_info_background(amigo):
         Settings().appearance.theme = theme_name
 
         assert Theme().info_bg_color == THEMES[theme_name]["disabled"]
+
+
+THEME_NAMES = ("Dark", "Light", "Orange", "CypherPunk", "CypherPink")
+
+
+def test_p4_look_takes_the_theme(p4_ws35):
+    from krux import style_p4
+    from krux.krux_settings import Settings
+    from krux.themes import THEMES, WHITE, theme
+
+    assert set(style_p4.PALETTES) == set(THEMES) == set(THEME_NAMES)
+    seen = set()
+    for name in THEME_NAMES + ("Dark",):
+        Settings().appearance.theme = name
+        theme.update()
+        assert theme.bg_color == style_p4.BG
+        assert theme.info_bg_color == style_p4.CARD
+        assert theme.highlight_color == style_p4.HIGHLIGHT
+        # pages with a QR code ask for exactly this to choose its colours
+        assert (theme.bg_color == WHITE) == (name == "Light")
+        seen.add((style_p4.BG, style_p4.TEXT, style_p4.HIGHLIGHT))
+    assert len(seen) == len(THEME_NAMES)
+
+
+def test_p4_message_takes_the_theme(mocker, p4_ws35):
+    import sys
+    from krux import style_p4
+
+    display = mocker.MagicMock()
+    display.width.return_value, display.height.return_value = 320, 480
+    sys.modules["lcd"].string_has_wide_glyph.return_value = False
+    for name in THEME_NAMES:
+        style_p4.use_theme(name)
+        style_p4.draw_message(display, "Loading")
+        assert sys.modules["lcd"].text.call_args.args[3] == style_p4.TEXT
+
+
+def test_p4_themes_can_be_read(p4_ws35, contrast_ratio):
+    from krux import style_p4
+
+    for name in THEME_NAMES:
+        style_p4.use_theme(name)
+        for ink, ground in (
+            (style_p4.TEXT, style_p4.BG),
+            (style_p4.TEXT, style_p4.CARD),
+            (style_p4.DIM, style_p4.BG),
+            (style_p4.HIGHLIGHT, style_p4.BG),
+            (style_p4.HIGHLIGHT, style_p4.CARD),
+            (style_p4.MAIN_TEXT, style_p4.MAIN_BG),
+            (style_p4.RED_TEXT, style_p4.BG),
+            (style_p4.PILL_TEXT, style_p4.PILL_BG),
+            (style_p4.PILL_TEXT, style_p4.CARD),
+        ):
+            assert contrast_ratio(ink, ground) >= 4.5, (name, hex(ink), hex(ground))
