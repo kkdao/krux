@@ -20,8 +20,8 @@ def remount():
     if _card is None:
         from machine import SDCard
 
-        # One object for as long as Krux runs. The slot cannot be closed
-        # and opened again.
+        # One object for as long as Krux runs. restart() closes the slot and
+        # opens it again by itself.
         _card = SDCard()
     try:
         started = _card.restart()

@@ -142,18 +142,39 @@ index 058e1284f..952bc539d 100644
    -Wl,--undefined=esp_panic_handler
    -Wl,--wrap=esp_panic_handler
 diff --git a/ports/esp32/machine_sdcard.c b/ports/esp32/machine_sdcard.c
-index 8b0aada8b..219fedbbb 100644
+index 8b0aada8b..e49ec7815 100644
 --- a/ports/esp32/machine_sdcard.c
 +++ b/ports/esp32/machine_sdcard.c
-@@ -484,6 +484,30 @@ static mp_obj_t sd_deinit(mp_obj_t self_in) {
+@@ -67,6 +67,10 @@ typedef struct _sdcard_obj_t {
+     // The card structure duplicates the host. It's not clear if we
+     // can avoid this given the way that it is copied.
+     sdmmc_card_t card;
++    #if SOC_SDMMC_HOST_SUPPORTED
++    // Krux: kept so that restart() can open the slot again.
++    sdmmc_slot_config_t slot_config;
++    #endif
+ } sdcard_card_obj_t;
+ 
+ #define SDCARD_CARD_FLAGS_HOST_INIT_DONE 0x01
+@@ -450,6 +454,7 @@ static mp_obj_t machine_sdcard_make_new(const mp_obj_type_t *type, size_t n_args
+ 
+         DEBUG_printf("  Calling init_slot()");
+         check_esp_err(sdmmc_host_init_slot(self->host.slot, &slot_config));
++        self->slot_config = slot_config;
+     }
+     #endif // SOC_SDMMC_HOST_SUPPORTED
+ 
+@@ -484,6 +489,38 @@ static mp_obj_t sd_deinit(mp_obj_t self_in) {
  }
  static MP_DEFINE_CONST_FUN_OBJ_1(sd_deinit_obj, sd_deinit);
  
 +// Krux: restart() makes ready the card that is in the slot now. A card that
 +// answers to the number it was given is the one used before and is left as it
 +// is, so this can be called before every access. Any other card, one that was
-+// pulled and put back included, is started from the beginning: one data line
-+// at the slow clock, where a card that just got its power listens.
++// pulled and put back included, is started from the beginning. A card that
++// just got its power listens on one data line at the slow clock, and only a
++// slot that was just opened talks that way: sdmmc_host_set_bus_width() takes
++// any width, 1 too, as the go ahead for all the lines the slot has.
 +// Returns True for a card that was started, False for one left as it was.
 +// With no card it raises OSError.
 +static mp_obj_t sd_restart(mp_obj_t self_in) {
@@ -164,8 +185,14 @@ index 8b0aada8b..219fedbbb 100644
 +    }
 +    #if SOC_SDMMC_HOST_SUPPORTED
 +    if (!(self->host.flags & SDMMC_HOST_FLAG_SPI)) {
-+        check_esp_err(sdmmc_host_set_bus_width(self->host.slot, 1));
-+        check_esp_err(sdmmc_host_set_card_clk(self->host.slot, SDMMC_FREQ_PROBING));
++        self->flags &= ~SDCARD_CARD_FLAGS_CARD_INIT_DONE;
++        if (self->flags & SDCARD_CARD_FLAGS_HOST_INIT_DONE) {
++            check_esp_err(sdmmc_host_deinit_slot(self->host.slot));
++            self->flags &= ~SDCARD_CARD_FLAGS_HOST_INIT_DONE;
++        }
++        check_esp_err(self->host.init());
++        check_esp_err(sdmmc_host_init_slot(self->host.slot, &self->slot_config));
++        self->flags |= SDCARD_CARD_FLAGS_HOST_INIT_DONE;
 +    }
 +    #endif
 +    check_esp_err(sdcard_ensure_card_init(self, true));
@@ -176,7 +203,7 @@ index 8b0aada8b..219fedbbb 100644
  static mp_obj_t sd_info(mp_obj_t self_in) {
      sdcard_card_obj_t *self = self_in;
      // We could potential return a great deal more SD card data but it
-@@ -581,6 +605,7 @@ static MP_DEFINE_CONST_FUN_OBJ_3(machine_sdcard_ioctl_obj, machine_sdcard_ioctl)
+@@ -581,6 +618,7 @@ static MP_DEFINE_CONST_FUN_OBJ_3(machine_sdcard_ioctl_obj, machine_sdcard_ioctl)
  
  static const mp_rom_map_elem_t machine_sdcard_locals_dict_table[] = {
      { MP_ROM_QSTR(MP_QSTR_info), MP_ROM_PTR(&sd_info_obj) },
