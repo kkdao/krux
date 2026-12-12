@@ -992,3 +992,63 @@ def test_p4_has_no_printer(mocker, p4_ws35):
     entries = [entry[0] for entry in DeviceTests(ctx).menu.menu]
     assert "Check SD Card" in entries
     assert "Print Test QR" not in entries
+
+
+@pytest.mark.parametrize(
+    "now, shown, picked, then",
+    [
+        (5, 1, 3, 15),
+        (5, 1, 0, 0),
+        (30, 6, 2, 10),
+        (7, 1, None, 7),
+        (8, 2, 2, 10),
+    ],
+)
+def test_p4_screensaver_time_goes_in_steps(mocker, p4_ws35, now, shown, picked, then):
+    """Five minutes a step on the wheel. Going back leaves what was set"""
+    from krux import wheel_p4
+    from krux.pages.settings_page import SettingsPage
+    from krux.krux_settings import Settings, ThemeSettings
+
+    look = Settings().appearance
+    look.screensaver_time = now
+    pick = mocker.patch.object(wheel_p4, "pick", return_value=picked)
+    SettingsPage(mocker.MagicMock()).setting(look, ThemeSettings.screensaver_time)()
+    names, index = pick.call_args[0][2:]
+    assert names == [
+        "0 min",
+        "5 min",
+        "10 min",
+        "15 min",
+        "20 min",
+        "25 min",
+        "30 min",
+    ]
+    assert index == shown
+    assert look.screensaver_time == then
+
+
+@pytest.mark.parametrize(
+    "now, shown, picked, then",
+    [(10, 2, 12, 60), (10, 2, 0, 0), (7, 1, None, 7), (58, 12, None, 58)],
+)
+def test_p4_shutdown_time_goes_in_steps(mocker, p4_ws35, now, shown, picked, then):
+    """Five minutes a step on the wheel, and the running timer follows"""
+    from krux import wheel_p4
+    from krux.auto_shutdown import auto_shutdown
+    from krux.pages.settings_page import SettingsPage
+    from krux.krux_settings import Settings, SecuritySettings
+
+    security = Settings().security
+    security.auto_shutdown = now
+    timer = mocker.patch.object(auto_shutdown, "init_timer")
+    pick = mocker.patch.object(wheel_p4, "pick", return_value=picked)
+    SettingsPage(mocker.MagicMock()).setting(security, SecuritySettings.auto_shutdown)()
+    names, index = pick.call_args[0][2:]
+    assert names == ["%d min" % minutes for minutes in range(0, 61, 5)]
+    assert index == shown
+    assert security.auto_shutdown == then
+    if picked is None:
+        timer.assert_not_called()
+    else:
+        timer.assert_called_once_with(then)

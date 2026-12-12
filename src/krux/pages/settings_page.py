@@ -61,6 +61,7 @@ from krux.kboard import kboard
 
 PERSIST_MSG_TIME = 2500
 DISPLAY_TEST_TIME = 5000  # 5 seconds
+TIME_STEP = 5  # minutes, on P4 boards
 
 CATEGORY_SETTING_COLOR_DICT = {
     MAIN_TXT: MAIN_TXT_COLOR,
@@ -327,6 +328,12 @@ class SettingsPage(Page):
             if isinstance(setting, CategorySetting):
                 return self.category_setting(settings_namespace, setting)
 
+            if kboard.is_p4 and setting.attr in (
+                "screensaver_time",
+                "auto_shutdown",
+            ):
+                return self._pick_minutes(settings_namespace, setting)
+
             if isinstance(setting, NumberSetting):
                 self.number_setting(settings_namespace, setting)
                 if settings_namespace.namespace == TouchSettings.namespace:
@@ -337,6 +344,28 @@ class SettingsPage(Page):
             return MENU_CONTINUE
 
         return handler
+
+    def _pick_minutes(self, settings_namespace, setting):
+        """P4 boards offer minutes in steps on the wheel, where the keypad
+        takes any number. It starts on the step nearest to what is set."""
+        from krux.wheel_p4 import pick
+
+        first, last = setting.value_range
+        times = list(range(first, last + 1, TIME_STEP))
+        now = setting.__get__(settings_namespace)
+        index = pick(
+            self.ctx,
+            settings_namespace.label(setting.attr),
+            ["%d %s" % (minutes, setting.unit) for minutes in times],
+            (now + TIME_STEP // 2) // TIME_STEP,
+        )
+        if index is not None:
+            setting.__set__(settings_namespace, times[index])
+            if setting.attr == "auto_shutdown":
+                from krux.auto_shutdown import auto_shutdown
+
+                auto_shutdown.init_timer(times[index])
+        return MENU_CONTINUE
 
     def _touch_threshold_exit_check(self):
         """Handler for the 'Back' on touch settings screen"""
