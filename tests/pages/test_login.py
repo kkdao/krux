@@ -370,6 +370,32 @@ def test_load_12w_camera_qrcode_numbers(m5stickv, mocker, mocker_printer):
     assert ctx.input.wait_for_button.call_count == len(BTN_SEQUENCE)
 
 
+def test_load_camera_qrcode_numbers_p4(mocker, p4_ws35):
+    """P4 boards run a MicroPython that refuses encodings it does not know,
+    "latin-1" among them"""
+    from krux.pages.mnemonic_loader import MnemonicLoader
+    from krux.qr import FORMAT_NONE
+    from krux.pages.qr_capture import QRCodeCapture
+
+    class Scanned(str):
+        def encode(self, encoding="utf-8", errors="strict"):
+            if encoding not in ("utf-8", "utf8", "ascii"):
+                raise LookupError("unknown encoding: " + encoding)
+            return super().encode(encoding, errors)
+
+    loader = MnemonicLoader(mocker.MagicMock())
+    load = mocker.patch.object(loader, "_load_key_from_words")
+    error = mocker.patch.object(loader, "flash_error")
+    for count, last, number in ((12, "about", "0003"), (24, "art", "0102")):
+        numbers = Scanned("0000" * (count - 1) + number)
+        mocker.patch.object(
+            QRCodeCapture, "qr_capture_loop", return_value=(numbers, FORMAT_NONE)
+        )
+        loader.load_key_from_qr_code()
+        assert load.call_args.args[0] == ["abandon"] * (count - 1) + [last]
+    error.assert_not_called()
+
+
 def test_load_12w_camera_qrcode_binary(m5stickv, mocker, mocker_printer):
     from krux.pages.login import Login
     from krux.input import BUTTON_ENTER

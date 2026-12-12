@@ -37,6 +37,7 @@ from krux.display import BOTTOM_PROMPT_LINE
 from krux.qr import FORMAT_UR
 from krux.key import Key
 from krux.krux_settings import t
+from krux.kboard import kboard
 
 DIGITS_HEX = "0123456789ABCDEF"
 DIGITS_OCT = "01234567"
@@ -347,9 +348,12 @@ class MnemonicLoader(Page):
 
             if not words:
                 data_bytes = ""
+                # The MicroPython on P4 boards knows no "latin-1" and raises,
+                # where the one on K210 boards does not look at the name
+                encoding = "utf-8" if kboard.is_p4 else "latin-1"
                 try:
                     data_bytes = (
-                        data.encode("latin-1") if isinstance(data, str) else data
+                        data.encode(encoding) if isinstance(data, str) else data
                     )
                 except:
                     try:
