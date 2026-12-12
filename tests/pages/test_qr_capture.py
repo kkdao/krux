@@ -339,6 +339,7 @@ def test_p4_scan_modes(mocker, p4_ws35):
 
 
 def test_p4_reads_animated_qr(mocker, p4_ws35, tdata):
+    import lcd
     from krux.pages.qr_capture import QRCodeCapture
     from krux.qr import FORMAT_PMOFN
 
@@ -350,7 +351,40 @@ def test_p4_reads_animated_qr(mocker, p4_ws35, tdata):
     result, qr_format = page.qr_capture_loop()
     assert result == tdata.TEST_DATA_B58
     assert qr_format == FORMAT_PMOFN
-    # the bar is between the picture and the buttons
-    bars = [c.args[1] for c in ctx.display.fill_rectangle.call_args_list]
-    assert bars and all(336 <= y and y + 15 < 408 for y in bars)
+    # the ring is between the picture and the buttons
+    rings = [call.args[1:3] for call in lcd.arc.call_args_list]
+    assert rings and all(336 < y - r and y + r < 408 for y, r in rings)
     ctx.input.touch.clear_regions.assert_called_once()
+
+
+def test_p4_scan_ring(mocker, p4_ws35):
+    """Parts with a place of their own fill it, the others make one arc"""
+    import lcd
+    from krux import style_p4
+    from krux.pages.qr_capture import QRCodeCapture
+
+    ctx = _p4_context(mocker, [0])
+    capture = QRCodeCapture(ctx)
+    parser = mocker.MagicMock()
+    parser.total_count.return_value = 4
+    parser.parsed_count.return_value = 1
+
+    def arcs():
+        found = [call.args[4:] for call in lcd.arc.call_args_list]
+        lcd.arc.reset_mock()
+        return found
+
+    arcs()
+    capture.update_progress_other(parser, 2, None)
+    assert arcs() == [(0, 360, style_p4.LINE), (180, 270, style_p4.HIGHLIGHT)]
+    parser.parsed_count.return_value = 2
+    capture.update_progress_other(parser, 0, 2)
+    assert arcs() == [(0, 90, style_p4.HIGHLIGHT), (180, 270, style_p4.ACCENT)]
+    assert _drawn(lcd)[-2:] == ["1 / 4", "2 / 4"]
+
+    capture.ring_drawn = False
+    parser.parsed_count.return_value = 5  # an estimate can run ahead
+    capture.update_progress_ur(parser, None)
+    assert arcs() == [(0, 360, style_p4.LINE), (0, 360, style_p4.ACCENT)]
+    assert _drawn(lcd)[-1] == "100%"
+    ctx.display.fill_rectangle.assert_not_called()

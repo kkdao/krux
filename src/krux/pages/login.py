@@ -204,12 +204,15 @@ class Login(MnemonicLoader):
         from krux.themes import theme
         from krux.pages.utils import Utils
 
-        self.ctx.display.clear()
         if kboard.is_p4:
+            from krux.motion_p4 import fade
             from krux.style_p4 import draw_wallet_box
 
+            fade()
+            self.ctx.display.clear()
             bottom = draw_wallet_box(self.ctx, wallet_info, key.fingerprint_hex_str())
             return Menu(self.ctx, menu_items, offset=bottom)
+        self.ctx.display.clear()
         menu = Menu(
             self.ctx,
             menu_items,
@@ -380,6 +383,10 @@ class Login(MnemonicLoader):
         self.ctx.display.draw_centered_text(t("Loading…"))
 
         self.ctx.wallet = Wallet(key)
+        if kboard.is_p4:
+            from krux.motion_p4 import reveal_fingerprint
+
+            reveal_fingerprint(self.ctx)
         return MENU_EXIT
 
     def tools(self):

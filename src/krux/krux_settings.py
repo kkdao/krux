@@ -465,12 +465,17 @@ class ThemeSettings(SettingsNamespace):
     namespace = "settings.appearance"
     theme = CategorySetting("theme", DARK_THEME_NAME, list(THEME_NAMES.values()))
     screensaver_time = NumberSetting(int, "screensaver_time", 5, [0, 30], "min")
+    if kboard.is_p4:
+        animations = CategorySetting("animations", True, [False, True])
 
     def label(self, attr):
         """Returns a label for UI when given a setting name or namespace"""
+        # New text, in English until it is translated
+        animations = "Animations"
         return {
             "theme": t("Theme"),
             "screensaver_time": t("Screensaver Time"),
+            "animations": t(animations),
         }[attr]
 
 

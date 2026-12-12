@@ -236,6 +236,10 @@ class Input:
                     return BUTTON_PAGE
                 return BUTTON_PAGE_PREV
             if self.touch_event():
+                if kboard.is_p4:
+                    from krux.motion_p4 import light_touched
+
+                    light_touched(self.touch, self.touch.current_index())
                 return BUTTON_TOUCH
 
             self.wdt_feed_inc_entropy()

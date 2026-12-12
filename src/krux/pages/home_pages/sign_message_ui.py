@@ -184,6 +184,7 @@ class SignMessage(Utils):
 
     def _display_signature(self, encoded_sig):
         """Helper to display the signature"""
+        self.signed_tick()
         self.ctx.display.clear()
         self.ctx.display.draw_centered_text(
             t("Signature:") + "\n\n%s" % encoded_sig, highlight_prefix=":"

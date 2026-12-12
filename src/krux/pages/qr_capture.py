@@ -39,6 +39,8 @@ from krux.kboard import kboard
 ANTI_GLARE_WAIT_TIME = 500
 MESSAGE_DISPLAY_PERIOD = 5000
 PROGRESS_BAR_HEIGHT = 15
+# how far below the picture the middle of the P4 boards' ring is
+P4_RING_MIDDLE = 40
 
 
 class QRCodeCapture(Page):
@@ -52,6 +54,7 @@ class QRCodeCapture(Page):
         )
         if kboard.is_p4:
             self.progress_bar_offset_y = P4_PICTURE_BOTTOM + 16
+        self.ring_drawn = False
 
     def light_control(self):
         """Controls the light based on the user input"""
@@ -114,8 +117,35 @@ class QRCodeCapture(Page):
         self.ctx.display.to_landscape()
         self.ctx.input.reset_ios_state()
 
+    def _p4_ring(self, label, widest, total, parts):
+        """Draws the progress as a ring between the picture and the buttons
+        of the P4 boards"""
+        from krux import style_p4
+        from krux.motion_p4 import draw_scan_ring
+
+        draw_scan_ring(
+            P4_PICTURE_BOTTOM + P4_RING_MIDDLE,
+            label,
+            widest,
+            total,
+            [(start, end, getattr(style_p4, name)) for start, end, name in parts],
+            not self.ring_drawn,
+        )
+        self.ring_drawn = True
+
     def update_progress_ur(self, parser, color):
         """Fill the progress bar according to FORMAT_UR"""
+        if kboard.is_p4:
+            # these parts have no place of their own, so it is one arc
+            total = parser.total_count()
+            count = min(parser.parsed_count(), total)
+            self._p4_ring(
+                "%d%%" % (100 * count // total),
+                "100%",
+                total,
+                [(0, count, "ACCENT")],
+            )
+            return
         self.ctx.display.to_portrait()
 
         filled = (
@@ -129,6 +159,18 @@ class QRCodeCapture(Page):
 
     def update_progress_other(self, parser, index, previous_index):
         """Updates the progress bar for pMofN and BBQR"""
+        if kboard.is_p4:
+            total = parser.total_count()
+            parts = [(index, index + 1, "HIGHLIGHT")]
+            if previous_index is not None:
+                parts.append((previous_index, previous_index + 1, "ACCENT"))
+            self._p4_ring(
+                "%d / %d" % (parser.parsed_count(), total),
+                "%d / %d" % (total, total),
+                total,
+                parts,
+            )
+            return
         self.ctx.display.to_portrait()
 
         block_size = self.ctx.display.width() / parser.total_count()
@@ -162,6 +204,7 @@ class QRCodeCapture(Page):
         self.ctx.camera.initialize_run()
 
         parser = QRPartParser()
+        self.ring_drawn = False
         prev_parsed_count = 0
         new_part = None
         previous_part = None

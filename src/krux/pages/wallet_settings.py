@@ -203,14 +203,17 @@ class WalletSettings(Page):
                 network_name, policy_type, script_type, derivation_path
             )
 
-            self.ctx.display.clear()
             if kboard.is_p4:
+                from krux.motion_p4 import fade
                 from krux.style_p4 import draw_wallet_box
 
+                fade()
+                self.ctx.display.clear()
                 offset = draw_wallet_box(
                     self.ctx, wallet_info, key.fingerprint_hex_str()
                 )
             else:
+                self.ctx.display.clear()
                 offset = (
                     self.ctx.display.draw_hcentered_text(wallet_info, info_box=True)
                     * FONT_HEIGHT

@@ -462,6 +462,16 @@ def pair_buttons(ctx, left, right):
     return y
 
 
+def pair_lights(ctx, y):
+    """Where the two buttons of pair_buttons are drawn"""
+    width = ctx.display.width()
+    half = (width - 2 * MARGIN - GAP) // 2
+    return [
+        (MARGIN, y, MARGIN + half, y + BUTTON),
+        (width - MARGIN - half, y, width - MARGIN, y + BUTTON),
+    ]
+
+
 # What camera_touch answers
 TOUCH_LEFT = 0
 TOUCH_RIGHT = 1
@@ -476,7 +486,7 @@ def camera_buttons(ctx, left, right, picture=False):
     areas = [(0, top, width // 2, height), (width // 2, top, width, height)]
     if picture:
         areas.append((0, 0, width, top))
-    ctx.input.touch.set_rects(areas)
+    ctx.input.touch.set_rects(areas, pair_lights(ctx, top + GAP) + [None])
 
 
 def capture_label():
@@ -491,7 +501,11 @@ def camera_touch(ctx):
     call, None for none of them"""
     if not ctx.input.touch_event():
         return None
-    return ctx.input.touch.current_index()
+    from krux.motion_p4 import light_touched
+
+    touched = ctx.input.touch.current_index()
+    light_touched(ctx.input.touch, touched)
+    return touched
 
 
 def prompt(ctx, text, offset_y=0, highlight_prefix=""):
@@ -508,6 +522,7 @@ def prompt(ctx, text, offset_y=0, highlight_prefix=""):
     while True:
         # the left half answers No, the right half Yes
         touch.set_regions([0, width // 2, width], [top - GAP, ctx.display.height()])
+        touch.lights = pair_lights(ctx, top)
         if ctx.input.wait_for_button() == BUTTON_TOUCH:
             answer = bool(touch.current_index())
             touch.clear_regions()
@@ -642,6 +657,9 @@ def pick(ctx, title, names, index):
         elif start is not None:
             if not dragged:
                 if last[1] >= go_y - GAP:
+                    from krux.motion_p4 import light
+
+                    light(MARGIN, go_y, width - MARGIN, go_y + BUTTON)
                     result = index
                     break
                 if last[1] < top:
@@ -761,6 +779,12 @@ class MenuLook:
         # what a setting is set to now, by label, drawn under the label
         self.values = {}
         self.page_size = self._page_size()
+
+    def fade(self):
+        """The page now on the screen fades into the one drawn next"""
+        from krux.motion_p4 import fade
+
+        fade()
 
     def _has_head(self):
         if self.offset is not None:
@@ -1043,6 +1067,18 @@ class MenuLook:
             return None
         return (self.scrolled + point[1] - top) // height
 
+    def _light_entry(self, index):
+        """Lights up an entry of a long list, or the way back"""
+        from krux.motion_p4 import light
+
+        top, bottom, height = self._list_place()
+        if index == len(self.items):
+            light(MARGIN, TOP_BAR + 6, MARGIN + HEAD, TOP_BAR + 6 + HEAD)
+            return
+        y = top + index * height - self.scrolled
+        right = self.menu.ctx.display.width() - MARGIN
+        light(MARGIN, max(y, top), right, min(y + height, bottom))
+
     def wait(self, block, wait_duration):
         """Moves a long list with the finger until an entry is tapped, or
         with block False until nothing was touched for wait_duration. A
@@ -1077,6 +1113,7 @@ class MenuLook:
                 idle_since = time.ticks_ms()
                 index = None if dragged else self._touched(last)
                 if index is not None:
+                    self._light_entry(index)
                     ctx.input.touch.index = index
                     ctx.input.buttons_active = False
                     ctx.input.reset_ios_state()
@@ -1176,7 +1213,11 @@ class MenuLook:
             for i, place in zip(rows, row_places):
                 places[i] = place
 
+        lights = list(places)
         if self.has_back:
             # the way back answers as the entry after the last one in view
             places.append(back_place)
-        ctx.input.touch.set_rects(places)
+            if not self._back_below():
+                back_place = (MARGIN, TOP_BAR + 6, MARGIN + HEAD, TOP_BAR + 6 + HEAD)
+            lights.append(back_place)
+        ctx.input.touch.set_rects(places, lights)

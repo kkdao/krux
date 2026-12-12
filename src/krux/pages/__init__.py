@@ -138,6 +138,13 @@ class Page:
         """Flashes text centered on the display for duration ms"""
         self.flash_text(text, theme.error_color)
 
+    def signed_tick(self):
+        """The P4 boards draw a tick once a signature is made"""
+        if kboard.is_p4:
+            from krux.motion_p4 import draw_tick
+
+            draw_tick(self.ctx)
+
     def flash_success(self, text, duration=FLASH_MSG_TIME, highlight_prefix=""):
         """Flashes success text centered on the display for duration ms"""
         self.flash_text(
@@ -848,6 +855,8 @@ class Menu:
             selected_item_index = start_from_index
         while True:
             gc.collect()
+            if self.look:
+                self.look.fade()
             if self.menu_offset > STATUS_BAR_HEIGHT:
                 # Clear only the menu area
                 self.ctx.display.fill_rectangle(
@@ -937,6 +946,7 @@ class Menu:
             from krux.style_p4 import titles
 
             titles.append(item[0])
+            self.look.fade()
             try:
                 return self._run_item(item)
             finally:

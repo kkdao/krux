@@ -31,6 +31,7 @@
 #include "krux_board.h"
 #include "krux_icons.h"
 #include "krux_image.h"
+#include "motion.h"
 
 // The handler task's stack. It renders the canvas into the display's
 // buffers, never a page.
@@ -79,6 +80,7 @@ static void lv_task(void *arg) {
     (void)arg;
     for (;;) {
         lock();
+        motion_tick();
         uint32_t ms = lv_timer_handler();
         unlock();
         if (ms > 30) {
@@ -131,7 +133,7 @@ static bool clip(mp_int_t *x0, mp_int_t *y0, mp_int_t *x1, mp_int_t *y1) {
 
 // Tells LVGL which part of the canvas changed. Both corners are inside.
 static void changed(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1) {
-    if (!clip(&x0, &y0, &x1, &y1)) {
+    if (motion_covers() || !clip(&x0, &y0, &x1, &y1)) {
         return;
     }
     lv_area_t area = {x0, y0, x1, y1};
@@ -322,8 +324,9 @@ static const krux_icon_t *find_icon(const char *name, mp_int_t size) {
     return NULL;
 }
 
-// Draws an icon over whatever is there. The lock is held.
-static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t ink) {
+// Draws an icon over whatever is there, or only what of it lies within
+// `open` pixels of its middle. The lock is held.
+static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t ink, mp_int_t open) {
     mp_int_t size = icon->size;
     uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
     for (mp_int_t row = 0; row < size; row++) {
@@ -334,7 +337,9 @@ static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t
         for (mp_int_t col = 0; col < size; col++) {
             mp_int_t px = x + col;
             uint32_t a = icon->coverage[row * size + col];
-            if (a == 0 || px < 0 || px >= SCR_W) {
+            // twice the distance from the middle, which can be between pixels
+            mp_int_t dx = 2 * col + 1 - size, dy = 2 * row + 1 - size;
+            if (a == 0 || px < 0 || px >= SCR_W || dx * dx + dy * dy > 4 * open * open) {
                 continue;
             }
             uint16_t *p = &s_pixels[py * SCR_W + px];
@@ -433,7 +438,7 @@ static mp_obj_t lcd_draw_string(size_t n_args, const mp_obj_t *args) {
         if (mark != NULL) {
             // in the middle of its cell and the space after it
             blend_icon(cx + (2 * CELL_W - mark->size) / 2, y + (CELL_H - mark->size) / 2, mark,
-                pixel_of(fg));
+                pixel_of(fg), mark->size);
             c = ' ';
         }
         len += utf8_put(run + len, glyph_for(c));
@@ -487,6 +492,7 @@ static mp_obj_t lcd_init(size_t n_args, const mp_obj_t *args, mp_map_t *kw_args)
     lv_canvas_set_buffer(canvas, s_pixels, SCR_W, SCR_H, LV_COLOR_FORMAT_RGB565);
     lv_obj_set_pos(canvas, 0, 0);
     s_canvas = canvas;
+    motion_init(canvas, s_pixels, SCR_W, SCR_H);
     xTaskCreatePinnedToCore(lv_task, "krux_lv", LV_TASK_STACK, NULL, 2, NULL, 0);
     krux_board_backlight_on();
     return mp_const_none;
@@ -558,6 +564,7 @@ static mp_obj_t lcd_clear(size_t n_args, const mp_obj_t *args) {
     lock();
     fill_box(0, 0, SCR_W - 1, SCR_H - 1, pixel_of(c));
     changed(0, 0, SCR_W - 1, SCR_H - 1);
+    motion_cleared();
     unlock();
     return mp_const_none;
 }
@@ -990,7 +997,8 @@ static mp_obj_t lcd_text(size_t n_args, const mp_obj_t *args) {
     }
     for (size_t i = 0; i < mark_count; i++) {
         const krux_icon_t *icon = marks[i].icon;
-        blend_icon(x + marks[i].x, y - icon->size / 2, icon, pixel_of(mp_obj_get_int(args[3])));
+        blend_icon(x + marks[i].x, y - icon->size / 2, icon, pixel_of(mp_obj_get_int(args[3])),
+            icon->size);
     }
     unlock();
     return mp_obj_new_int(w);
@@ -1032,8 +1040,9 @@ static mp_obj_t lcd_box(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_box_obj, 6, 7, lcd_box);
 
-// icon(x, y, name, color, size=17): one of the icons, its top left corner
-// at x, y, over whatever is there.
+// icon(x, y, name, color, size=17, open=all): one of the icons, its top
+// left corner at x, y, over whatever is there. With `open` only what lies
+// within that many pixels of its middle is drawn.
 static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
     need_init();
     mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
@@ -1043,12 +1052,108 @@ static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
         mp_raise_ValueError(MP_ERROR_TEXT("no such icon"));
     }
     uint16_t ink = pixel_of(mp_obj_get_int(args[3]));
+    mp_int_t open = n_args > 5 ? MIN(MAX(mp_obj_get_int(args[5]), 0), size) : size;
     lock();
-    blend_icon(x, y, icon, ink);
+    blend_icon(x, y, icon, ink, open);
     unlock();
     return mp_const_none;
 }
-static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 5, lcd_icon);
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 6, lcd_icon);
+
+// arc(x, y, radius, width, start, end, color): part of a ring around x,
+// y, from start to end degrees, clockwise from the top.
+// `radius` is to its outer edge.
+static mp_obj_t lcd_arc(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t x = mp_obj_get_int(args[0]), y = mp_obj_get_int(args[1]);
+    mp_int_t radius = mp_obj_get_int(args[2]), width = mp_obj_get_int(args[3]);
+    mp_int_t start = mp_obj_get_int(args[4]), end = mp_obj_get_int(args[5]);
+    if (radius <= 0 || width <= 0 || end <= start) {
+        return mp_const_none;
+    }
+    lock();
+    lv_layer_t layer;
+    if (layer_begin(&layer, x - radius, y - radius, x + radius, y + radius)) {
+        lv_draw_arc_dsc_t dsc;
+        lv_draw_arc_dsc_init(&dsc);
+        dsc.color = lv_color_of(mp_obj_get_int(args[6]));
+        dsc.center.x = x;
+        dsc.center.y = y;
+        dsc.radius = radius;
+        dsc.width = width;
+        // LVGL counts from the right
+        bool whole = end - start >= 360;
+        dsc.start_angle = whole ? 0 : (start + 270) % 360;
+        dsc.end_angle = whole ? 360 : (end + 270) % 360;
+        lv_draw_arc(&layer, &dsc);
+        layer_end(&layer, x - radius, y - radius, x + radius, y + radius);
+    }
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_arc_obj, 7, 7, lcd_arc);
+
+// stroke(x0, y0, x1, y1, width, color): a smooth line with round ends.
+static mp_obj_t lcd_stroke(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t x0 = mp_obj_get_int(args[0]), y0 = mp_obj_get_int(args[1]);
+    mp_int_t x1 = mp_obj_get_int(args[2]), y1 = mp_obj_get_int(args[3]);
+    mp_int_t width = mp_obj_get_int(args[4]);
+    if (width <= 0) {
+        return mp_const_none;
+    }
+    mp_int_t left = MIN(x0, x1) - width, right = MAX(x0, x1) + width;
+    mp_int_t top = MIN(y0, y1) - width, bottom = MAX(y0, y1) + width;
+    lock();
+    lv_layer_t layer;
+    if (layer_begin(&layer, left, top, right, bottom)) {
+        lv_draw_line_dsc_t dsc;
+        lv_draw_line_dsc_init(&dsc);
+        dsc.color = lv_color_of(mp_obj_get_int(args[5]));
+        dsc.width = width;
+        dsc.round_start = 1;
+        dsc.round_end = 1;
+        dsc.p1.x = x0;
+        dsc.p1.y = y0;
+        dsc.p2.x = x1;
+        dsc.p2.y = y1;
+        lv_draw_line(&layer, &dsc);
+        layer_end(&layer, left, top, right, bottom);
+    }
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_stroke_obj, 6, 6, lcd_stroke);
+
+// ---- motion, see motion.c ----
+
+// fade(): the page drawn next takes the place of this one with a fade.
+static mp_obj_t lcd_fade(void) {
+    need_init();
+    lock();
+    motion_fade();
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_fade_obj, lcd_fade);
+
+// light(x, y, w, h, radius, color): lights a box up for a moment.
+static mp_obj_t lcd_light(size_t n_args, const mp_obj_t *args) {
+    (void)n_args;
+    need_init();
+    mp_int_t v[5];
+    for (int i = 0; i < 5; i++) {
+        v[i] = mp_obj_get_int(args[i]);
+    }
+    lv_color_t color = lv_color_of(mp_obj_get_int(args[5]));
+    lock();
+    motion_light(v[0], v[1], v[2], v[3], v[4], color);
+    unlock();
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_light_obj, 6, 6, lcd_light);
 
 // hold(): what is drawn from here on is not shown until show(), so that
 // something redrawn many times a second is never seen half done. Every
@@ -1066,6 +1171,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(lcd_hold_obj, lcd_hold);
 static mp_obj_t lcd_show(void) {
     if (s_held) {
         s_held = false;
+        motion_ready();
         unlock();
     }
     return mp_const_none;
@@ -1123,6 +1229,10 @@ static const mp_rom_map_elem_t lcd_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_text_width), MP_ROM_PTR(&lcd_text_width_obj)},
     {MP_ROM_QSTR(MP_QSTR_box), MP_ROM_PTR(&lcd_box_obj)},
     {MP_ROM_QSTR(MP_QSTR_icon), MP_ROM_PTR(&lcd_icon_obj)},
+    {MP_ROM_QSTR(MP_QSTR_arc), MP_ROM_PTR(&lcd_arc_obj)},
+    {MP_ROM_QSTR(MP_QSTR_stroke), MP_ROM_PTR(&lcd_stroke_obj)},
+    {MP_ROM_QSTR(MP_QSTR_fade), MP_ROM_PTR(&lcd_fade_obj)},
+    {MP_ROM_QSTR(MP_QSTR_light), MP_ROM_PTR(&lcd_light_obj)},
     {MP_ROM_QSTR(MP_QSTR_FONT_HERO), MP_ROM_INT(0)},
     {MP_ROM_QSTR(MP_QSTR_FONT_TITLE), MP_ROM_INT(1)},
     {MP_ROM_QSTR(MP_QSTR_FONT_LABEL), MP_ROM_INT(2)},

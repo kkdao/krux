@@ -14,6 +14,7 @@ get_filename_component(KRUX_FONTS
 
 target_sources(usermod_krux_lcd INTERFACE
     ${CMAKE_CURRENT_LIST_DIR}/lcd.c
+    ${CMAKE_CURRENT_LIST_DIR}/motion.c
     ${KRUX_FONTS}/krux_mono20.c
     ${KRUX_FONTS}/krux_hero26.c
     ${KRUX_FONTS}/krux_title16.c

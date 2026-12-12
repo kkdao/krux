@@ -52,6 +52,9 @@ class Touch:
         # Areas given as rectangles, with room between them that answers to
         # nothing. Used by the P4 look, in place of the two lists above.
         self.rects = []
+        # What lights up for each touch area on the P4 boards, when it is
+        # not the area itself
+        self.lights = None
         self.index = 0
         self.press_point = []
         self.release_point = (0, 0)
@@ -82,14 +85,17 @@ class Touch:
         self.y_regions = []
         self.x_regions = []
         self.rects = []
+        self.lights = None
 
-    def set_rects(self, rects):
+    def set_rects(self, rects, lights=None):
         """Sets the touch areas as rectangles (x0, y0, x1, y1). The index of
         a touch is the place of its rectangle in the list. None in the list
-        is a place nothing answers for."""
+        is a place nothing answers for. lights holds what is drawn for each
+        of them, when that is smaller than its area."""
         self.y_regions = []
         self.x_regions = []
         self.rects = rects
+        self.lights = lights
 
     def _rect_index(self, data):
         """The place of the rectangle a point is in, or None"""
@@ -200,6 +206,7 @@ class Touch:
     def set_regions(self, x_list=None, y_list=None):
         """Set buttons map regions x and y"""
         self.rects = []
+        self.lights = None
         if x_list:
             if isinstance(x_list, list):
                 self.x_regions = x_list
