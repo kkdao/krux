@@ -437,6 +437,11 @@ class Display:
         highlight_prefix="",
     ) -> int:
         """Draws text horizontally-centered on the display, at the given offset_y"""
+        if kboard.is_p4 and not info_box and bg_color == theme.bg_color:
+            from krux import style_p4
+
+            if not highlight_prefix and style_p4.is_heading(text):
+                return style_p4.draw_heading(self, text, offset_y, color)
         lines = self.to_lines(text, max_lines)
         if info_box:
             bg_color = theme.info_bg_color

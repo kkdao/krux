@@ -409,6 +409,29 @@ def draw_message(display, text, color=None, mark=""):
     return (len(lines) * step + LINE_HEIGHT - 1) // LINE_HEIGHT
 
 
+def is_heading(text):
+    """True for a text that is_message takes, with short words that hold a
+    number allowed, such as (25) or P2WPKH, but no part of a path"""
+    if not isinstance(text, str) or any(mark in text for mark in DATA_MARKS):
+        return False
+    words = text.replace("\n", " ").split(" ")
+    return is_message(" ".join(word for word in words if len(word) > 6 or "/" in word))
+
+
+def draw_heading(display, text, y, color):
+    """A text in the middle of the width, with its first row at y. Returns
+    how many rows it takes."""
+    lines = wrap(text, lcd.FONT_TITLE, display.width() - 2 * MARGIN)
+    for i, line in enumerate(lines):
+        size = lcd.text_width(line, lcd.FONT_TITLE)
+        if size:
+            # pages write a new text over the last one
+            x = (display.width() - size) // 2
+            lcd.fill_rectangle(x - 2, y + i * LINE_HEIGHT, size + 4, LINE_HEIGHT, BG)
+    draw_centered_lines(display, lines, y, color)
+    return len(lines)
+
+
 def draw_wallet_box(ctx, info, fingerprint):
     """The card with a wallet's details, as lines in the middle. Returns
     where it ends."""
@@ -565,34 +588,6 @@ def choices(setting):
     return values
 
 
-WHEEL_SLOTS = 5
-WHEEL_STEP = 36
-
-
-def _draw_wheel(ctx, names, index, top, height):
-    """The names around the picked one, which sits in the middle"""
-    width = ctx.display.width()
-    slot = height // WHEEL_SLOTS
-    lcd.fill_rectangle(0, top, width, height, BG)
-    for place in range(WHEEL_SLOTS):
-        i = index + place - WHEEL_SLOTS // 2
-        y = top + place * slot
-        picked = i == index
-        if picked:
-            lcd.box(MARGIN, y, width - 2 * MARGIN, slot, RADIUS, CARD, EDGE)
-            lcd.icon(
-                width - MARGIN - 14 - ICON, y + (slot - ICON) // 2, "check", HIGHLIGHT
-            )
-        if not 0 <= i < len(names):
-            continue
-        font = lcd.FONT_BIG if picked else lcd.FONT_TITLE
-        near = abs(i - index) < 2
-        ink = ACCENT if picked else (DIM if near else OFF)
-        name = fit(names[i], font, width - 2 * MARGIN - 80)
-        x = (width - lcd.text_width(name, font)) // 2
-        lcd.text(x, y + slot // 2, name, ink, font)
-
-
 def finger(ctx):
     """Where the screen is touched right now, or None"""
     point = ctx.input.touch.touch_driver.current_point()
@@ -608,72 +603,6 @@ def wait_for_no_finger(ctx):
     while finger(ctx):
         ctx.input.wdt_feed_inc_entropy()
         time.sleep_ms(10)
-
-
-def pick(ctx, title, names, index):
-    """A wheel of names to swipe through. It moves with the finger, a tap
-    on a name brings it to the middle. Returns the index picked, or None
-    when left with the back arrow."""
-    width, screen = ctx.display.width(), ctx.display.height()
-    head = TOP_BAR + 6
-    ctx.display.clear()
-    lcd.box(MARGIN, head, HEAD, HEAD, RADIUS, CARD, EDGE)
-    inset = (HEAD - ICON) // 2
-    lcd.icon(MARGIN + inset, head + inset, "chevron-left", TEXT)
-    title = fit(title, lcd.FONT_TITLE, width - 2 * MARGIN - HEAD - 10)
-    lcd.text(MARGIN + HEAD + 12, head + HEAD // 2, title, TEXT, lcd.FONT_TITLE)
-    go_y = screen - MARGIN - BUTTON
-    lcd.box(MARGIN, go_y, width - 2 * MARGIN, BUTTON, RADIUS, ACCENT)
-    go_text = t("Go")
-    x = (width - lcd.text_width(go_text, lcd.FONT_TITLE)) // 2
-    lcd.text(x, go_y + BUTTON // 2, go_text, MAIN_TEXT, lcd.FONT_TITLE)
-
-    top = head + HEAD + GAP
-    height = go_y - GAP - top
-    slot = height // WHEEL_SLOTS
-    ctx.input.touch.clear_regions()
-    wait_for_no_finger(ctx)
-    _draw_wheel(ctx, names, index, top, height)
-    start, last = None, (0, 0)
-    base = index
-    dragged = False
-    result = None
-    while True:
-        ctx.input.wdt_feed_inc_entropy()
-        point = finger(ctx)
-        if point:
-            last = point
-            if start is None:
-                start, base, dragged = point, index, False
-            moved = start[1] - point[1]
-            if abs(moved) >= WHEEL_STEP // 2:
-                dragged = True
-            if dragged and start[1] < go_y:
-                new = base + int(moved / WHEEL_STEP)
-                new = min(max(new, 0), len(names) - 1)
-                if new != index:
-                    index = new
-                    _draw_wheel(ctx, names, index, top, height)
-        elif start is not None:
-            if not dragged:
-                if last[1] >= go_y - GAP:
-                    from krux.motion_p4 import light
-
-                    light(MARGIN, go_y, width - MARGIN, go_y + BUTTON)
-                    result = index
-                    break
-                if last[1] < top:
-                    if last[0] < MARGIN + HEAD + 12:
-                        break
-                else:
-                    new = index + (last[1] - top) // slot - WHEEL_SLOTS // 2
-                    if 0 <= new < len(names) and new != index:
-                        index = new
-                        _draw_wheel(ctx, names, index, top, height)
-            start = None
-        time.sleep_ms(10)
-    ctx.input.reset_ios_state()
-    return result
 
 
 def draw_keypad_head(ctx, title, field):

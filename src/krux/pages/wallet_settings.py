@@ -118,7 +118,7 @@ class PassphraseEditor(Page):
                 theme.highlight_color,
             )
             self.ctx.display.draw_hcentered_text(
-                passphrase, DEFAULT_PADDING + FONT_HEIGHT * 3
+                self.as_data(passphrase), DEFAULT_PADDING + FONT_HEIGHT * 3
             )
             if self.prompt(
                 t("Proceed?"),

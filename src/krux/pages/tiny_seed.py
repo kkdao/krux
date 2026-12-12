@@ -153,9 +153,12 @@ class TinySeed(Page):
         words = self.ctx.wallet.key.mnemonic.split(" ")
         num_pages = len(words) // 12
         for page in range(num_pages):
-            self._draw_labels(page)
-            self._draw_grid()
-            self._draw_punched(words, page)
+            if kboard.is_p4:
+                self._p4_plate([WORDLIST.index(word) + 1 for word in words], page)
+            else:
+                self._draw_labels(page)
+                self._draw_grid()
+                self._draw_punched(words, page)
             self.ctx.input.wait_for_button()
             self.ctx.display.clear()
 
@@ -243,6 +246,39 @@ class TinySeed(Page):
             grid_y_offset = border_y + 25
         self.printer.feed(4)
         self.ctx.display.clear()
+
+    def _p4_plate(self, numbers, page, last_free=None):
+        """The plate in the look of the P4 boards. last_free is the last
+        column of the last word that can be changed, None for a plate that
+        is only shown."""
+        from krux.pages_p4 import draw_tiny_seed
+
+        self.ctx.display.draw_hcentered_text(self.label)
+        draw_tiny_seed(
+            (self.x_offset, self.y_offset, self.x_pad, self.y_pad),
+            page * 12 + 1,
+            numbers[page * 12 : page * 12 + 12],
+            lambda column, row: last_free is not None
+            and row == 11
+            and column > last_free,
+        )
+
+    def _p4_entry(self, numbers, page, w24):
+        """The plate with Esc and Go below it"""
+        from krux.pages_p4 import esc_and_go
+
+        last_free = None
+        if not w24 or page:
+            last_free = (TS_LAST_BIT_24W_CS if w24 else TS_LAST_BIT_12W_CS) % 12
+        self._p4_plate(numbers, page, last_free)
+        y_menu = self.y_offset + 12 * self.y_pad
+        buttons = esc_and_go(16, y_menu + 10, self.ctx.display.width() - 32, 44)
+        lights = []
+        for i in range(144):
+            x = self.x_offset + i % 12 * self.x_pad
+            y = self.y_offset + i // 12 * self.y_pad
+            lights.append((x, y, x + self.x_pad, y + self.y_pad))
+        self.ctx.input.touch.lights = lights + [buttons[0]] * 6 + [buttons[1]] * 6
 
     def _draw_index(self, index):
         """Outline index position"""
@@ -360,20 +396,25 @@ class TinySeed(Page):
         page = 0
         menu_offset = self.y_offset + 12 * self.y_pad
         while True:
-            self._draw_labels(page)
-            self._draw_grid()
+            if not kboard.is_p4:
+                self._draw_labels(page)
+                self._draw_grid()
             if not w24 or page:
-                self._draw_disabled(w24)
+                if not kboard.is_p4:
+                    self._draw_disabled(w24)
                 tiny_seed_numbers = self._auto_checksum(tiny_seed_numbers)
-            self._draw_punched(tiny_seed_numbers, page)
-            menu_index = (
-                1
-                if index >= TS_GO_POSITION
-                else (0 if index >= TS_ESC_START_POSITION else None)
-            )
-            self.draw_proceed_menu(t("Go"), t("Esc"), menu_offset, menu_index)
-            if self.ctx.input.buttons_active:
-                self._draw_index(index)
+            if kboard.is_p4:
+                self._p4_entry(tiny_seed_numbers, page, w24)
+            else:
+                self._draw_punched(tiny_seed_numbers, page)
+                menu_index = (
+                    1
+                    if index >= TS_GO_POSITION
+                    else (0 if index >= TS_ESC_START_POSITION else None)
+                )
+                self.draw_proceed_menu(t("Go"), t("Esc"), menu_offset, menu_index)
+                if self.ctx.input.buttons_active:
+                    self._draw_index(index)
 
             btn = self.ctx.input.wait_for_fastnav_button()
             if btn == BUTTON_TOUCH:

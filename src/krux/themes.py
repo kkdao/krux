@@ -152,6 +152,8 @@ class Theme:
             self.bg_color = style_p4.BG
             self.info_bg_color = style_p4.CARD
             self.highlight_color = style_p4.HIGHLIGHT
+            self.error_color = style_p4.RED_TEXT
+            self.no_esc_color = style_p4.RED_TEXT
             # text stays plain, the look puts the theme's colour on buttons,
             # rows and borders
             self.fg_color = BLACK if self.bg_color == WHITE else WHITE

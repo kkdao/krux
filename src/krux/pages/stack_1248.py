@@ -233,9 +233,18 @@ class Stackbit(Page):
         self.y_pad = FONT_HEIGHT
 
         self.ctx.display.draw_hcentered_text("Stackbit 1248")
+        digits, digits_str = self._word_to_digits(word)
+        if kboard.is_p4:
+            from krux.pages_p4 import draw_plate, draw_plate_word
+
+            x_cells = 16 + self.x_pad
+            draw_plate(x_cells, y_offset, 23, self.y_pad, word_index, digits)
+            draw_plate_word(
+                x_cells + 7 * 23 + 16, y_offset, self.y_pad, digits_str, word
+            )
+            return
         self._draw_grid(y_offset)
         self._draw_labels(y_offset, word_index)
-        digits, digits_str = self._word_to_digits(word)
         self._draw_punched(digits, y_offset)
         if not kboard.is_m5stickv:
             self.ctx.display.draw_string(
@@ -484,6 +493,10 @@ class Stackbit(Page):
         else:
             self.x_offset = DEFAULT_PADDING
 
+        if kboard.is_p4:
+            self._p4_grouped(y_offset, words_group)
+            return
+
         n_words = len(words_group)
         n_cols_per_word = 4
         n_gaps = n_words - 1
@@ -595,6 +608,24 @@ class Stackbit(Page):
                 x_sec, y_text + FONT_HEIGHT, word, theme.disabled_color
             )
 
+    def _p4_grouped(self, y_offset, words_group):
+        """Words side by side in the look of the P4 boards"""
+        from krux.pages_p4 import draw_dot_card, draw_plate_word, draw_weights
+
+        left, gap, cell = 32, 12, 32
+        y_grid = y_offset + FONT_HEIGHT
+        draw_weights(left - 6, y_grid, FONT_HEIGHT, BIT_WEIGHTS)
+        for i, (word_idx, word) in enumerate(words_group):
+            x = left + i * (4 * cell + gap)
+            digits, digits_str = self._word_to_digits(word)
+            draw_dot_card(
+                (x, y_grid, cell, FONT_HEIGHT),
+                (4, 4),
+                lambda col, row, digits=digits: digits[col] & BIT_WEIGHTS[row],
+                title=str(word_idx),
+            )
+            draw_plate_word(x, y_grid + 4 * FONT_HEIGHT + 4, 20, digits_str, word)
+
     def digits_to_word(self, digits):
         """Returns seed word respective to digits BIP39 dictionaty position"""
         word_number = int("".join(str(num) for num in digits))
@@ -649,6 +680,24 @@ class Stackbit(Page):
                 return STACKBIT_MAX_INDEX
         return STACKBIT_ESC_INDEX
 
+    def _p4_entry(self, word_index, digits):
+        """The plate, Esc and Go in the look of the P4 boards"""
+        from krux.pages_p4 import draw_plate, esc_and_go
+
+        x_cells = self.x_offset + self.x_pad
+        draw_plate(x_cells, self.y_offset, self.x_pad, self.y_pad, word_index, digits)
+        buttons = esc_and_go(
+            x_cells, self.y_offset + 5 * self.y_pad, 6 * self.x_pad, self.y_pad
+        )
+        lights = []
+        for i in range(STACKBIT_MAX_INDEX + 1):
+            x = x_cells + i % 7 * self.x_pad
+            y = self.y_offset + i // 7 * self.y_pad
+            lights.append((x, y, x + self.x_pad, y + self.y_pad))
+        touch = self.ctx.input.touch
+        # three places across for Esc, the rest for Go
+        touch.lights = lights + [None] * 21 + [buttons[0]] * 3 + [buttons[1]] * 4
+
     def enter_1248(self):
         """UI to manually enter a Stackbit 1248"""
         if not kboard.is_m5stickv:
@@ -669,13 +718,16 @@ class Stackbit(Page):
             self._map_keys_array()
             self.ctx.display.draw_hcentered_text("Stackbit 1248")
             y_offset = self.y_offset
-            self._draw_grid(y_offset)
-            self._draw_labels(y_offset, word_index)
-            self._draw_menu()
-            if self.ctx.input.buttons_active:
-                self._draw_index(index)
+            if kboard.is_p4:
+                self._p4_entry(word_index, digits)
+            else:
+                self._draw_grid(y_offset)
+                self._draw_labels(y_offset, word_index)
+                self._draw_menu()
+                if self.ctx.input.buttons_active:
+                    self._draw_index(index)
+                self._draw_punched(digits, y_offset)
             self.preview_word(digits)
-            self._draw_punched(digits, y_offset)
             btn = self.ctx.input.wait_for_fastnav_button()
             if btn == BUTTON_TOUCH:
                 btn = BUTTON_ENTER
@@ -925,6 +977,30 @@ class Stackbit(Page):
                     index -= 1
         return index
 
+    def _p4_vertical_entry(self, place, y_menu, word_index, digits):
+        """The grid, Esc and Go in the look of the P4 boards"""
+        from krux.pages_p4 import draw_dot_card, draw_weights, esc_and_go
+
+        x_grid, y_grid, cell_w, cell_h = place
+        draw_dot_card(
+            place,
+            (VERT_N_DIGITS, VERT_N_BITS),
+            lambda col, row: digits[col] & BIT_WEIGHTS[row],
+            title=str(word_index),
+            off=lambda col, row: row * VERT_N_DIGITS + col in VERT_INVALID_CELLS,
+        )
+        draw_weights(x_grid - 8, y_grid, cell_h, BIT_WEIGHTS)
+        buttons = esc_and_go(x_grid, y_menu + 8, VERT_N_DIGITS * cell_w, 48)
+        lights = []
+        for i in range(VERT_N_CELLS):
+            x = x_grid + i % VERT_N_DIGITS * cell_w
+            y = y_grid + i // VERT_N_DIGITS * cell_h
+            lights.append((x, y, x + cell_w, y + cell_h))
+            if i in VERT_INVALID_CELLS:
+                lights[i] = None
+        lights += [None] * VERT_N_DIGITS
+        self.ctx.input.touch.lights = lights + [buttons[0]] * 2 + [buttons[1]] * 2
+
     def enter_1248_vertical(self):
         """UI to manually enter a seed from a vertical Stackbit 1248 card."""
         x_grid, y_grid, y_start, y_menu, cell_w, cell_h, grid_w, x_label, y_preview = (
@@ -937,26 +1013,35 @@ class Stackbit(Page):
         while word_index <= 24:
             self._map_keys_array_vertical(x_grid, y_grid, cell_w, cell_h, y_menu)
             self.ctx.display.draw_hcentered_text("Stackbit 1248", y_start)
-            self.ctx.display.fill_rectangle(
-                x_grid, y_start + FONT_HEIGHT, grid_w, FONT_HEIGHT, theme.disabled_color
-            )
-            self.ctx.display.draw_string(
-                x_grid + (grid_w - 2 * FONT_WIDTH) // 2,
-                y_start + FONT_HEIGHT,
-                "%02d" % word_index,
-                theme.fg_color,
-                theme.disabled_color,
-            )
-            for i, label in enumerate(BIT_LABELS):
+            if kboard.is_p4:
+                self._p4_vertical_entry(
+                    (x_grid, y_grid, cell_w, cell_h), y_menu, word_index, digits
+                )
+            else:
+                self.ctx.display.fill_rectangle(
+                    x_grid,
+                    y_start + FONT_HEIGHT,
+                    grid_w,
+                    FONT_HEIGHT,
+                    theme.disabled_color,
+                )
                 self.ctx.display.draw_string(
-                    x_label, y_grid + i * cell_h, label, theme.fg_color
+                    x_grid + (grid_w - 2 * FONT_WIDTH) // 2,
+                    y_start + FONT_HEIGHT,
+                    "%02d" % word_index,
+                    theme.fg_color,
+                    theme.disabled_color,
                 )
-            self._draw_grid_vertical(x_grid, y_grid, cell_w, cell_h, grid_w)
-            self._draw_menu_vertical(x_grid, y_menu, grid_w, cell_h)
-            if self.ctx.input.buttons_active:
-                self._draw_index_vertical(
-                    index, x_grid, y_grid, cell_w, cell_h, y_menu, grid_w
-                )
+                for i, label in enumerate(BIT_LABELS):
+                    self.ctx.display.draw_string(
+                        x_label, y_grid + i * cell_h, label, theme.fg_color
+                    )
+                self._draw_grid_vertical(x_grid, y_grid, cell_w, cell_h, grid_w)
+                self._draw_menu_vertical(x_grid, y_menu, grid_w, cell_h)
+                if self.ctx.input.buttons_active:
+                    self._draw_index_vertical(
+                        index, x_grid, y_grid, cell_w, cell_h, y_menu, grid_w
+                    )
             digits_str = "".join(str(d) for d in digits)
             word = self.digits_to_word(digits)
             if word is not None:
@@ -968,7 +1053,8 @@ class Stackbit(Page):
             self.ctx.display.draw_hcentered_text(
                 preview_str, y_preview, color=color, highlight_prefix=":"
             )
-            self._draw_punched_vertical(digits, x_grid, y_grid, cell_w, cell_h)
+            if not kboard.is_p4:
+                self._draw_punched_vertical(digits, x_grid, y_grid, cell_w, cell_h)
             btn = self.ctx.input.wait_for_fastnav_button()
             if btn == BUTTON_TOUCH:
                 touch_index = self.ctx.input.touch.current_index()

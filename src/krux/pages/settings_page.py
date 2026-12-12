@@ -369,7 +369,8 @@ class SettingsPage(Page):
 
         starting_category = setting.__get__(settings_namespace)
         if kboard.is_p4:
-            from krux.style_p4 import pick, choices, value_name
+            from krux.style_p4 import choices, value_name
+            from krux.wheel_p4 import pick
 
             values = choices(setting)
             index = (

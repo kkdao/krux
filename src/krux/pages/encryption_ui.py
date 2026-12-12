@@ -407,7 +407,7 @@ class KEFEnvelope(Page):
         if display_plain:
             self.ctx.display.clear()
             try:
-                self.ctx.display.draw_centered_text(plaintext.decode())
+                self.ctx.display.draw_centered_text(self.as_data(plaintext.decode()))
             except:
                 self.ctx.display.draw_centered_text("0x" + hexlify(plaintext).decode())
             self.ctx.input.wait_for_button()

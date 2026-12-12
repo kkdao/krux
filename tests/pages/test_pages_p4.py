@@ -1,0 +1,277 @@
+import pytest
+
+WORDS_12 = (
+    "olympic term tissue route sense program under choose bean emerge velvet absurd"
+)
+WORDS_24 = "brush badge sing still venue panther kitchen please help panel bundle excess sign couch stove increase human once effort candy goat top tiny major"
+WIDTH, HEIGHT = 320, 480
+
+
+class Left(Exception):
+    """Raised where a page waits for the user"""
+
+
+@pytest.fixture
+def page(mocker, p4_ws35):
+    """A context for a page that stops where it waits, with the touch code
+    that runs on the board"""
+    import sys
+    from krux.touch import Touch
+
+    sys.modules["lcd"].string_has_wide_glyph.return_value = False
+    ctx = mocker.MagicMock()
+    ctx.input.wait_for_button.side_effect = Left
+    ctx.input.wait_for_fastnav_button = ctx.input.wait_for_button
+    ctx.input.buttons_active = False
+    ctx.display.width.return_value = WIDTH
+    ctx.display.height.return_value = HEIGHT
+    touch = Touch.__new__(Touch)
+    touch.width, touch.height = WIDTH, HEIGHT
+    touch.clear_regions()
+    ctx.input.touch = touch
+    return ctx
+
+
+def written(font=None):
+    """The texts drawn in the new look, in order"""
+    import sys
+
+    calls = sys.modules["lcd"].text.call_args_list
+    return [call.args[2] for call in calls if font is None or call.args[4] == font]
+
+
+def lit_where_touched(touch):
+    """Every light belongs to the place a touch on it selects"""
+    count = 0
+    for i, light in enumerate(touch.lights):
+        if light:
+            middle = ((light[0] + light[2]) // 2, (light[1] + light[3]) // 2)
+            assert touch.valid_position(middle)
+            assert touch.lights[touch._extract_index(middle)] == light, i
+            count += 1
+    return count
+
+
+@pytest.mark.parametrize("mnemonic", [WORDS_12, WORDS_24])
+def test_editor_shows_all_words_on_one_screen(page, mnemonic):
+    from krux.pages.mnemonic_editor import MnemonicEditor
+
+    with pytest.raises(Left):
+        MnemonicEditor(page, mnemonic).edit()
+    shown = written()
+    assert [word for word in shown if word in mnemonic.split()] == mnemonic.split()
+    assert "Esc" in shown and "Go" in shown
+    assert lit_where_touched(page.input.touch) == 26
+
+
+@pytest.mark.parametrize(
+    "mnemonic, point, index",
+    [
+        (WORDS_12, (60, 45), 0),
+        (WORDS_12, (300, 45), 0),
+        (WORDS_12, (60, 390), 11),
+        (WORDS_24, (60, 45), 0),
+        (WORDS_24, (300, 45), 12),
+        (WORDS_24, (300, 390), 23),
+    ],
+)
+def test_editor_opens_the_touched_word(mocker, page, mnemonic, point, index):
+    from krux.input import BUTTON_TOUCH
+    from krux.pages.mnemonic_editor import MnemonicEditor
+
+    page.input.wait_for_button.side_effect = [BUTTON_TOUCH]
+    touch = page.input.touch
+    mocker.patch.object(
+        touch,
+        "current_index",
+        create=True,
+        side_effect=lambda: touch._extract_index(point),
+    )
+    editor = MnemonicEditor(page, mnemonic)
+    edit_word = mocker.patch.object(editor, "edit_word", side_effect=Left)
+    with pytest.raises(Left):
+        editor.edit()
+    edit_word.assert_called_once_with(index)
+
+
+def test_editor_greys_go_and_marks_the_last_word(page):
+    import sys
+    from krux import style_p4
+    from krux.pages.mnemonic_editor import MnemonicEditor
+
+    with pytest.raises(Left):
+        MnemonicEditor(page, WORDS_12.replace("absurd", "zoo")).edit()
+    inks = {call.args[2]: call.args[3] for call in sys.modules["lcd"].text.mock_calls}
+    assert inks["zoo"] == style_p4.RED_TEXT
+    assert inks["Go"] == style_p4.OFF
+
+
+@pytest.mark.parametrize(
+    "method, lights", [("enter_1248", 21), ("enter_1248_vertical", 18)]
+)
+def test_stackbit_entry_lights_what_is_touched(page, method, lights):
+    from krux.pages.stack_1248 import Stackbit
+
+    with pytest.raises(Left):
+        getattr(Stackbit(page), method)()
+    assert lit_where_touched(page.input.touch) == lights
+
+
+def test_tiny_seed_entry_lights_what_is_touched(page):
+    from krux.pages.tiny_seed import TinySeed
+
+    with pytest.raises(Left):
+        TinySeed(page).enter_tiny_seed()
+    # 144 bits, and Esc and Go over half of the last row each
+    touch = page.input.touch
+    assert len([light for light in touch.lights[:144] if light]) == 144
+    assert touch.lights[touch._extract_index((60, 450))] == touch.lights[144]
+    assert touch.lights[touch._extract_index((260, 450))] == touch.lights[155]
+    assert touch.lights[144] != touch.lights[155]
+
+
+def test_plates_show_the_number_of_the_word(mocker, page):
+    import sys
+    from krux import pages_p4
+
+    lcd = sys.modules["lcd"]
+    # digits 2, 0, 4 and 8: one punch each, and none for the 0
+    pages_p4.draw_plate(40, 60, 23, 24, 7, [2, 0, 4, 8])
+    punched = [call.args for call in lcd.box.call_args_list[1:]]
+    assert [((x - 40) // 23, (y - 60) // 24) for x, y, *_ in punched] == [
+        (0, 1),
+        (3, 1),
+        (6, 1),
+    ]
+
+
+def test_tiny_seed_shows_the_bits_of_each_word(page):
+    import sys
+    from krux import pages_p4
+
+    numbers = [2048, 1, 3] + [0] * 9
+    pages_p4.draw_tiny_seed((29, 82, 23, 28), 13, numbers)
+    dots = [call.args for call in sys.modules["lcd"].box.call_args_list[1:]]
+    assert [((x - 29) // 23, (y - 82) // 28) for x, y, *_ in dots] == [
+        (0, 0),
+        (11, 1),
+        (10, 2),
+        (11, 2),
+    ]
+    assert "13" in written() and "24" in written()
+
+
+@pytest.mark.parametrize(
+    "rolls, entropy, poor, inks",
+    [
+        (0.5, 0.4, False, ("TEXT", "HIGHLIGHT")),
+        (0.5, 0.4, True, ("TEXT", "RED_TEXT")),
+        (1, 0.9, False, ("TEXT", "HIGHLIGHT")),
+        (1.2, 1.1, False, ("CHARGE", "CHARGE")),
+        (1.2, 1.1, True, ("CHARGE", "RED_TEXT")),
+    ],
+)
+def test_dice_bars_turn_green_when_both_are_full(page, rolls, entropy, poor, inks):
+    import sys
+    from krux import pages_p4, style_p4
+
+    pages_p4.draw_dice_progress(WIDTH, rolls, entropy, poor)
+    fills = sys.modules["lcd"].fill_rectangle.call_args_list[1::2]
+    assert [call.args[4] for call in fills] == [getattr(style_p4, ink) for ink in inks]
+    assert all(call.args[2] <= WIDTH - 56 for call in fills)
+
+
+def keys(count):
+    from embit import bip39
+    from embit.networks import NETWORKS
+    from krux.key import Key, TYPE_MULTISIG
+
+    return [
+        Key(
+            bip39.mnemonic_from_bytes(bytes([i]) * 16),
+            TYPE_MULTISIG,
+            NETWORKS["test"],
+        )
+        for i in range(count)
+    ]
+
+
+def load(page, ours, suffix="/<0;1>/*"):
+    from krux.pages.home_pages.wallet_descriptor import WalletDescriptor
+    from krux.wallet import Wallet
+
+    page.wallet = Wallet(ours[0])
+    ends = ["/<0;1>/*"] * (len(ours) - 1) + [suffix]
+    expressions = [key.key_expression() + end for key, end in zip(ours, ends)]
+    page.wallet.load("wsh(sortedmulti(2,%s))" % ",".join(expressions), 0)
+    page.input.wait_for_button.side_effect = None
+    WalletDescriptor(page).display_loading_wallet(page.wallet)
+
+
+def test_loading_wallet_shows_whole_keys_above_the_question(page):
+    import sys
+    from krux.display import BOTTOM_PROMPT_LINE
+
+    ours = keys(5)
+    load(page, ours)
+    # three keys, then a page with the other two
+    assert page.input.wait_for_button.call_count == 1
+    lcd = sys.modules["lcd"]
+    assert lcd.box.call_count == 5
+    for call in lcd.box.call_args_list:
+        assert call.args[1] + call.args[3] <= BOTTOM_PROMPT_LINE
+    shown = "".join(written())
+    for key in ours:
+        assert key.account_pubkey_str() in shown
+        assert key.fingerprint_hex_str() in shown
+
+
+def test_loading_wallet_warns_of_an_unusual_key_ending(page):
+    import sys
+    from krux import style_p4
+
+    load(page, keys(2), "/7/<0;1>/*")
+    reds = [
+        call.args[2]
+        for call in sys.modules["lcd"].text.call_args_list
+        if call.args[3] == style_p4.RED_TEXT
+    ]
+    assert reds == ["/7/<0;1>/*"]
+
+
+@pytest.mark.parametrize(
+    "text, heading",
+    [
+        ("Wallet mismatch:", True),
+        ("Passphrase (25):", True),
+        ("P2WPKH > P2WSH", True),
+        ("Region: A1", True),
+        ("73c5da0a", False),
+        ("m/84h", False),
+        ("2026-12-12 10:00", False),
+        ("bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", False),
+        ("₿ 0.1", False),
+        (["Wallet"], False),
+    ],
+)
+def test_only_plain_texts_are_headings(page, text, heading):
+    from krux.style_p4 import is_heading
+
+    assert is_heading(text) is heading
+
+
+def test_data_is_handed_over_as_lines(mocker, page):
+    from krux.display import Display
+    from krux.pages import Page
+    from krux.style_p4 import is_heading, is_message
+
+    page.display.to_lines.side_effect = Display().to_lines
+    lines = Page(page).as_data("correct horse")
+    assert lines == ["correct horse"]
+    assert not is_heading(lines) and not is_message(lines)
+
+
+def test_data_stays_a_text_on_other_boards(mocker, amigo):
+    from krux.pages import Page
+
+    assert Page(mocker.MagicMock()).as_data("correct horse") == "correct horse"

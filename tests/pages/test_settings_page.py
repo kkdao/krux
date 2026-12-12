@@ -960,13 +960,13 @@ def test_p4_security_settings(mocker, p4_ws35):
 
 
 def test_p4_brightness_setting(mocker, p4_ws35):
-    from krux import style_p4
+    from krux import wheel_p4
     from krux.pages.settings_page import SettingsPage
     from krux.krux_settings import Settings
 
     ctx = mocker.MagicMock()
     display = Settings().hardware.display
-    mocker.patch.object(style_p4, "pick", return_value=1)
+    mocker.patch.object(wheel_p4, "pick", return_value=1)
     SettingsPage(ctx).category_setting(display, display.setting_list()[0])
     assert display.brightness == "2"
     ctx.display.set_board_backlight.assert_called_once_with("2")

@@ -173,6 +173,10 @@ class MnemonicEditor(Page):
                 return theme.highlight_color
             return theme.fg_color
 
+        if kboard.is_p4:
+            self._p4_words(word_color)
+            return
+
         # Words occupy 75% of the screen
         word_v_padding = self.ctx.display.height() * 3 // 4
         word_v_padding //= 12
@@ -257,6 +261,24 @@ class MnemonicEditor(Page):
             go_txt, esc_txt, y_region, menu_index, self.valid_checksum
         )
 
+    def _p4_words(self, word_color):
+        """The whole page in the look of the P4 boards"""
+        from krux.pages_p4 import draw_word_list
+        from krux.wallet import is_double_mnemonic
+
+        mnemonic = " ".join(self.current_mnemonic)
+        title = "BIP39" + " " + t("Mnemonic")
+        if is_double_mnemonic(mnemonic):
+            title += "*"
+        draw_word_list(
+            self.ctx,
+            title,
+            Key.extract_fingerprint(mnemonic) if self.valid_checksum else "",
+            self.current_mnemonic,
+            word_color,
+            self.valid_checksum,
+        )
+
     def edit_word(self, index):
         """Edit a word"""
         word_txt = str(index + 1) + ". " + self.current_mnemonic[index]
@@ -295,7 +317,8 @@ class MnemonicEditor(Page):
         page = 0
         while True:
             self.ctx.display.clear()
-            self._draw_header()
+            if not kboard.is_p4:
+                self._draw_header()
             self._map_words(button_index, page)
             btn = self.ctx.input.wait_for_fastnav_button()
             if btn == BUTTON_TOUCH:

@@ -170,7 +170,9 @@ class SignMessage(Utils):
         )
         offset_y += (
             self.ctx.display.draw_hcentered_text(
-                message.decode(), offset_y, max_lines=max_lines
+                self.as_data(message.decode(), max_lines),
+                offset_y,
+                max_lines=max_lines,
             )
             + 1
         ) * FONT_HEIGHT

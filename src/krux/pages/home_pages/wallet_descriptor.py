@@ -424,6 +424,27 @@ class WalletDescriptor(Page):
             ):
                 label_color = theme.highlight_color
                 our_key_indexes_chars.append(chr(65 + i))
+            if kboard.is_p4:
+                from krux.pages_p4 import KeyCard
+
+                card = KeyCard(
+                    self.ctx,
+                    key_label.strip(" :"),
+                    key_fingerprint,
+                    key,
+                    label_color,
+                    (
+                        t("Provably unspendable")
+                        if unused_key_index == key_label[:1]
+                        else ""
+                    ),
+                )
+                if i and offset_y + card.height > BOTTOM_PROMPT_LINE:
+                    # the question that follows needs its place
+                    self.ctx.input.wait_for_button()
+                    draw_header()
+                offset_y = card.draw(offset_y) + 8
+                continue
             # Draw header and fingerprint lines
             for line in self.ctx.display.to_lines(key_label + key_fingerprint):
                 self.ctx.display.draw_string(padding, offset_y, line, label_color)

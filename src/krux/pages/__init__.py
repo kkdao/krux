@@ -46,6 +46,7 @@ from krux.display import (
     FONT_HEIGHT,
     STATUS_BAR_HEIGHT,
     BOTTOM_LINE,
+    TOTAL_LINES,
 )
 from krux.qr import to_qr_codes, FORMAT_NONE
 from krux.krux_settings import t, Settings
@@ -642,6 +643,14 @@ class Page:
         """Runs the page's menu loop"""
         _, status = self.menu.run_loop(start_from_index)
         return status != MENU_SHUTDOWN
+
+    def as_data(self, text, max_lines=TOTAL_LINES):
+        """What a user has to compare letter by letter, such as a passphrase
+        or a message to sign. The P4 boards draw short texts in a font where
+        some letters look alike, but not one handed over as lines."""
+        if kboard.is_p4:
+            return self.ctx.display.to_lines(text, max_lines)
+        return text
 
     def draw_proceed_menu(
         self, go_txt, esc_txt, y_offset=0, menu_index=None, go_enabled=True

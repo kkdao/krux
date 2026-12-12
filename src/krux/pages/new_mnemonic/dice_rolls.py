@@ -133,10 +133,21 @@ class DiceEntropy(Page):
         It's intended for users interested in the quality and distribution of their entropy source.
         """
         self.ctx.display.clear()
+        shannon_entropy = self.calculate_entropy()
+        if kboard.is_p4:
+            from krux.pages_p4 import draw_dice_bars
+
+            draw_dice_bars(
+                self.ctx,
+                self.roll_counts,
+                t("Rolls distribution:"),
+                t("Shannon's entropy:") + " %d bits" % shannon_entropy,
+            )
+            self.ctx.input.wait_for_button()
+            return
         self.ctx.display.draw_hcentered_text(
             t("Rolls distribution:"), FONT_HEIGHT, theme.highlight_color
         )
-        shannon_entropy = self.calculate_entropy()
         max_count = max(self.roll_counts) or 1  # Prevent division by zero
 
         # Calculate scale factor based on display height and BAR_GRAPH_SIZE percentage
@@ -180,6 +191,18 @@ class DiceEntropy(Page):
         entropy of the rolls relative to the minimum required entropy. It changes color
         to indicate when the minimum criteria have been met.
         """
+        if kboard.is_p4:
+            from krux.pages_p4 import draw_dice_progress
+
+            if self.rolls:
+                enough = self.min_entropy - ENTROPY_TOLERANCE
+                draw_dice_progress(
+                    self.ctx.display.width(),
+                    len(self.rolls) / self.min_rolls,
+                    self.calculate_entropy() / enough,
+                    self.pattern_detection(),
+                )
+            return
         offset_y = DEFAULT_PADDING + 2 * FONT_HEIGHT
         pb_height = FONT_HEIGHT - 4
         if len(self.rolls) > 0:  # Only draws if rolls > 0
