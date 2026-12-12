@@ -33,6 +33,8 @@ Sizes are for a screen 320 pixels wide.
 # pylint: disable=E1101
 import time
 import lcd
+from krux.auto_shutdown import auto_shutdown
+from krux.input import BUTTON_TOUCH
 from krux.kboard import kboard
 from krux.krux_settings import Settings, ThemeSettings, t, locale_control
 
@@ -165,6 +167,7 @@ TILE_MIN = 56
 BIG_ICON = 22
 RADIUS = 9
 ICON = 17
+SCROLL_SLACK = 10  # how far a finger moves before it drags and not taps
 
 ROW_ITEM = 0
 MAIN_ITEM = 1
@@ -494,8 +497,6 @@ def camera_touch(ctx):
 def prompt(ctx, text, offset_y=0, highlight_prefix=""):
     """Asks Yes or No: the question where Krux puts it, the two answers as
     buttons at the bottom. Returns True for Yes."""
-    from krux.input import BUTTON_TOUCH
-
     width = ctx.display.width()
     lines = wrap(text, lcd.FONT_TITLE, width - 2 * MARGIN)
     top = pair_buttons(ctx, t("No"), t("Yes"))
@@ -577,6 +578,23 @@ def _draw_wheel(ctx, names, index, top, height):
         lcd.text(x, y + slot // 2, name, ink, font)
 
 
+def finger(ctx):
+    """Where the screen is touched right now, or None"""
+    point = ctx.input.touch.touch_driver.current_point()
+    if not isinstance(point, tuple):
+        return None
+    if Settings().is_flipped_orientation():
+        return (ctx.display.width() - point[0], ctx.display.height() - point[1])
+    return point
+
+
+def wait_for_no_finger(ctx):
+    """The finger that opened a page may still be down when it is drawn"""
+    while finger(ctx):
+        ctx.input.wdt_feed_inc_entropy()
+        time.sleep_ms(10)
+
+
 def pick(ctx, title, names, index):
     """A wheel of names to swipe through. It moves with the finger, a tap
     on a name brings it to the middle. Returns the index picked, or None
@@ -598,22 +616,8 @@ def pick(ctx, title, names, index):
     top = head + HEAD + GAP
     height = go_y - GAP - top
     slot = height // WHEEL_SLOTS
-    touch = ctx.input.touch
-    touch.clear_regions()
-    flipped = Settings().is_flipped_orientation()
-
-    def finger():
-        point = touch.touch_driver.current_point()
-        if isinstance(point, tuple):
-            if flipped:
-                return (width - point[0], screen - point[1])
-            return point
-        return None
-
-    # the finger that opened this page may still be down
-    while finger():
-        ctx.input.wdt_feed_inc_entropy()
-        time.sleep_ms(10)
+    ctx.input.touch.clear_regions()
+    wait_for_no_finger(ctx)
     _draw_wheel(ctx, names, index, top, height)
     start, last = None, (0, 0)
     base = index
@@ -621,7 +625,7 @@ def pick(ctx, title, names, index):
     result = None
     while True:
         ctx.input.wdt_feed_inc_entropy()
-        point = finger()
+        point = finger(ctx)
         if point:
             last = point
             if start is None:
@@ -751,6 +755,9 @@ class MenuLook:
         self.rows_per_page = 1
         # rows too many to keep their text big go side by side, as tiles
         self.tiles = False
+        # a list too long for the screen scrolls with the finger
+        self.scrolls = False
+        self.scrolled = 0
         # what a setting is set to now, by label, drawn under the label
         self.values = {}
         self.page_size = self._page_size()
@@ -784,6 +791,7 @@ class MenuLook:
         functions, asked again each time the menu is drawn."""
         self.values = values
         self.tiles = False
+        self.scrolls = False
         self.page_size = self._page_size()
 
     def _sub(self, label):
@@ -831,6 +839,10 @@ class MenuLook:
             # two columns, so the text stays as big as in a short menu
             self.tiles = True
             fit_rows = 2 * ((room + GAP) // (TILE_MIN + GAP))
+        if fit_rows < rows == len(roles) and self.offset is None:
+            self.scrolls = True
+            self.tiles = False
+            return rows
         # how many rows a full page holds: a page with fewer keeps their size
         self.rows_per_page = min(max(fit_rows, 1), rows)
         return buttons + reds + self.rows_per_page
@@ -939,6 +951,145 @@ class MenuLook:
             places.append((x, y, x + width, y + height))
         return places
 
+    def _row(self, y, height, item, sub, font, size, lead):
+        """One row: its icon, its label with a line under it or none, and
+        the arrow of a row that opens something"""
+        label, action = item
+        width = self.menu.ctx.display.width() - 2 * MARGIN
+        middle = y + height // 2
+        x = MARGIN + 14
+        icon = ICONS.get(english(label))
+        if icon:
+            lcd.icon(x, middle - size // 2, icon, TEXT if action else OFF, size)
+        room = width - 14 - lead - 14 - 14 - 8
+        ink = ACCENT if action else OFF
+        if sub:
+            lcd.text(x + lead, middle - 10, fit(label, font, room), ink, font)
+            # the small font only for a line that would not fit
+            small = lcd.FONT_LABEL
+            if lcd.text_width(sub, small) > room:
+                small = lcd.FONT_SUB
+            lcd.text(
+                x + lead,
+                middle + 12,
+                fit(sub, small, room),
+                DIM if action else OFF,
+                small,
+            )
+        else:
+            lcd.text(x + lead, middle, fit(label, font, room), ink, font)
+        if action:
+            lcd.icon(MARGIN + width - 14 - 14, middle - 7, "chevron-right", CHEVRON, 14)
+
+    def _list_place(self):
+        """Where a list that scrolls starts and ends, and its rows' height"""
+        height = ROW
+        if any(self._sub(item[0]) for item in self.items):
+            height = ROW_SUB
+        return self._first_y(), self.menu.ctx.display.height() - MARGIN, height
+
+    def _draw_list(self):
+        """The part of a long list now in view. A row can be cut by the
+        edge of the card, and a bar on its right tells the place."""
+        top, bottom, height = self._list_place()
+        width = self.menu.ctx.display.width() - 2 * MARGIN
+        room = bottom - top
+        total = height * len(self.items)
+        lead = 0
+        if any(ICONS.get(english(item[0])) for item in self.items):
+            lead = ICON + 12
+        lcd.hold()
+        try:
+            lcd.box(MARGIN, top, width, room, RADIUS, CARD, EDGE)
+            lcd.window(top + 1, bottom - 1)
+            first = self.scrolled // height
+            last = min((self.scrolled + room - 1) // height + 1, len(self.items))
+            for i in range(first, last):
+                y = top + i * height - self.scrolled
+                # not where the card's corners are round
+                if i and top + RADIUS <= y <= bottom - RADIUS:
+                    lcd.fill_rectangle(MARGIN + 1, y, width - 2, 1, LINE)
+                item = self.items[i]
+                sub = self._sub(item[0])
+                self._row(y, height, item, sub, lcd.FONT_LABEL, ICON, lead)
+            track = room - 2 * RADIUS
+            size = max(track * room // total, 20)
+            place = (track - size) * self.scrolled // (total - room)
+            lcd.box(MARGIN + width - 6, top + RADIUS + place, 3, size, 1, CHEVRON)
+        finally:
+            lcd.window()
+            lcd.show()
+
+    def _scroll_to(self, place):
+        """Moves a long list. True when it was not there already."""
+        top, bottom, height = self._list_place()
+        furthest = height * len(self.items) - (bottom - top)
+        place = min(max(place, 0), furthest)
+        if place == self.scrolled:
+            return False
+        self.scrolled = place
+        self._draw_list()
+        return True
+
+    def _touched(self, point):
+        """The entry of a long list at a point. The way back answers as the
+        one after the last."""
+        top, bottom, height = self._list_place()
+        if point[1] < top:
+            if self.has_back and point[0] < MARGIN + HEAD + 12 and point[1] >= TOP_BAR:
+                return len(self.items)
+            return None
+        if point[1] >= bottom:
+            return None
+        return (self.scrolled + point[1] - top) // height
+
+    def wait(self, block, wait_duration):
+        """Moves a long list with the finger until an entry is tapped, or
+        with block False until nothing was touched for wait_duration. A
+        list let go while it moves runs on and slows down."""
+        ctx = self.menu.ctx
+        wait_for_no_finger(ctx)
+        start = last = None
+        dragged = False
+        base = speed = 0
+        idle_since = time.ticks_ms()
+        while True:
+            ctx.input.wdt_feed_inc_entropy()
+            point = finger(ctx)
+            if point:
+                if start is None:
+                    start = point
+                    # a touch that stops a moving list picks nothing
+                    dragged = speed != 0
+                    base = self.scrolled + point[1]
+                    speed = 0
+                elif not dragged and abs(point[1] - start[1]) >= SCROLL_SLACK:
+                    dragged = True
+                    base = self.scrolled + point[1]
+                if dragged:
+                    before = self.scrolled
+                    self._scroll_to(base - point[1])
+                    speed = (speed + self.scrolled - before) // 2
+                last = point
+            elif start is not None:
+                start = None
+                auto_shutdown.feed()
+                idle_since = time.ticks_ms()
+                index = None if dragged else self._touched(last)
+                if index is not None:
+                    ctx.input.touch.index = index
+                    ctx.input.buttons_active = False
+                    ctx.input.reset_ios_state()
+                    return BUTTON_TOUCH
+            elif speed:
+                speed = speed * 9 // 10 if speed > 0 else -(-speed * 9 // 10)
+                if not self._scroll_to(self.scrolled + speed):
+                    speed = 0
+                idle_since = time.ticks_ms()
+            elif not block and time.ticks_ms() > idle_since + wait_duration:
+                return None
+            time.sleep_ms(10)
+
     def _rows(self, top, bottom, rows):
         """The card of rows. Returns where each row is."""
         if self.tiles:
@@ -957,39 +1108,14 @@ class MenuLook:
         room_y = min(room_y, count * ROW_MAX)
         edges = [top + i * room_y // count for i in range(len(rows) + 1)]
         lcd.box(MARGIN, top, width, edges[-1] - top, RADIUS, CARD, EDGE)
-        icons = [ICONS.get(english(item[0])) for item in rows]
-        lead = size + 12 if any(icons) else 0
+        lead = size + 12 if any(ICONS.get(english(item[0])) for item in rows) else 0
         places = []
-        for i, (label, action) in enumerate(rows):
+        for i, item in enumerate(rows):
             y = edges[i]
             height = edges[i + 1] - y
-            middle = y + height // 2
             if i:
                 lcd.fill_rectangle(MARGIN + 1, y, width - 2, 1, LINE)
-            x = MARGIN + 14
-            if icons[i]:
-                lcd.icon(x, middle - size // 2, icons[i], TEXT if action else OFF, size)
-            room = width - 14 - lead - 14 - 14 - 8
-            ink = ACCENT if action else OFF
-            if subs[i]:
-                lcd.text(x + lead, middle - 10, fit(label, font, room), ink, font)
-                # the small font only for a line that would not fit
-                small = lcd.FONT_LABEL
-                if lcd.text_width(subs[i], small) > room:
-                    small = lcd.FONT_SUB
-                lcd.text(
-                    x + lead,
-                    middle + 12,
-                    fit(subs[i], small, room),
-                    DIM if action else OFF,
-                    small,
-                )
-            else:
-                lcd.text(x + lead, middle, fit(label, font, room), ink, font)
-            if action:
-                lcd.icon(
-                    MARGIN + width - 14 - 14, middle - 7, "chevron-right", CHEVRON, 14
-                )
+            self._row(y, height, item, subs[i], font, size, lead)
             places.append((MARGIN, y, MARGIN + width, y + height))
         return places
 
@@ -1007,6 +1133,11 @@ class MenuLook:
             self._head()
         elif self._is_opening():
             self._hero()
+
+        if self.scrolls:
+            self._draw_list()
+            ctx.input.touch.clear_regions()
+            return
 
         bottom = ctx.display.height() - MARGIN
         back_place = (0, TOP_BAR, MARGIN + HEAD + 12, TOP_BAR + 6 + HEAD + GAP)

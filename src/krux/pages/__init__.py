@@ -876,7 +876,10 @@ class Menu:
                 start_from_submenu = False
             else:
                 screensaver_time = Settings().appearance.screensaver_time
-                btn = self.ctx.input.wait_for_fastnav_button(
+                wait = self.ctx.input.wait_for_fastnav_button
+                if self.look and self.look.scrolls:
+                    wait = self.look.wait
+                btn = wait(
                     # Block if screen saver not active
                     screensaver_time == 0,
                     screensaver_time * ONE_MINUTE,

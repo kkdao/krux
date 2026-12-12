@@ -209,3 +209,108 @@ def test_empty_menu_keeps_its_way_back(mocker, look):
         ((left, top, right, bottom),) = rects
         assert left <= BACK[0] < right and top <= BACK[1] < bottom
     assert written().count("From Storage") == 5
+
+
+def long_list(mocker, points, count=20):
+    """A menu with more rows than the screen holds, and what was opened"""
+    from krux.pages import Menu, MENU_CONTINUE
+
+    ctx = touched(mocker, points)
+    ctx.wallet = None
+    ctx.is_logged_in.return_value = False
+    ctx.power_manager = None
+    ctx.input.touch.current_index.side_effect = lambda: ctx.input.touch.index
+    opened = []
+
+    def opens(name):
+        def entry():
+            opened.append(name)
+            return MENU_CONTINUE
+
+        return entry
+
+    items = [("file%d" % i, opens(i)) for i in range(count)]
+    return Menu(ctx, items, title="Files"), opened
+
+
+FIRST = (160, 100)
+LAST = (160, 455)
+
+
+def test_a_long_list_is_one_page(mocker, look):
+    from krux.pages import MENU_EXIT
+
+    points = [None, FIRST, None, None, LAST, None, None, BACK, None]
+    menu, opened = long_list(mocker, points)
+    assert menu.run_loop() == (menu.back_index, MENU_EXIT)
+    assert opened == [0, 7]
+    assert not [text for text in written() if " / " in text]
+
+
+def test_a_long_list_follows_the_finger_to_its_end(mocker, look):
+    from krux.pages import MENU_EXIT
+
+    # far past the end, held still there, then the last row and the way back
+    drag = [(160, 450), (160, 430), (160, -900)] + [(160, -900)] * 12
+    menu, opened = long_list(
+        mocker, [None] + drag + [None, LAST, None, None, BACK, None]
+    )
+    assert menu.run_loop() == (menu.back_index, MENU_EXIT)
+    assert opened == [19]
+    # what was scrolled to is still there after the entry was opened
+    assert menu.look.scrolled == 20 * look.ROW - (HEIGHT - look.MARGIN - 78)
+
+
+def test_a_list_let_go_runs_on_and_a_touch_stops_it(mocker, look):
+    from krux.pages import MENU_EXIT
+
+    drag = [(160, 400 - 20 * i) for i in range(6)]
+    points = [None] + drag + [None] * 5 + [FIRST, None, BACK, None]
+    menu, opened = long_list(mocker, points)
+    assert menu.run_loop() == (menu.back_index, MENU_EXIT)
+    assert menu.look.scrolled > 100
+    assert not opened
+
+
+def test_a_long_list_is_shown_also_when_drawing_fails(mocker, look):
+    import sys
+
+    menu, _ = long_list(mocker, [])
+    lcd = sys.modules["lcd"]
+    lcd.box.side_effect = ValueError
+    with pytest.raises(ValueError):
+        menu.look._draw_list()
+    lcd.window.assert_called_with()
+    lcd.show.assert_called_once()
+
+
+def test_a_long_list_lets_the_screensaver_start(mocker, look):
+    menu, _ = long_list(mocker, None)
+    menu.ctx.input.touch.touch_driver.current_point.side_effect = None
+    menu.ctx.input.touch.touch_driver.current_point.return_value = None
+    mocker.patch.object(
+        look.time, "ticks_ms", side_effect=range(0, 10000, 100), create=True
+    )
+    assert menu.look.wait(False, 1000) is None
+
+
+@pytest.mark.parametrize("rows, scrolls", [(8, False), (9, True)])
+def test_only_a_list_too_long_for_the_screen_scrolls(mocker, look, rows, scrolls):
+    menu, _ = long_list(mocker, [], rows)
+    assert menu.look.scrolls == scrolls
+
+
+def test_hidden_files_of_a_mac_are_not_listed(mocker, look):
+    from krux.pages.file_manager import FileManager
+
+    names = ["big.psbt", "._big.psbt", ".Spotlight-V100"]
+    mocker.patch("os.listdir", return_value=names)
+    mocker.patch("krux.sd_card.SDHandler.dir_exists", return_value=True)
+    mocker.patch("krux.sd_card.SDHandler.file_exists", return_value=True)
+    listed = mocker.patch("krux.pages.file_manager.Menu")
+    listed.return_value.back_index = 1
+    listed.return_value.run_loop.return_value = (1, None)
+    ctx = touched(mocker, [])
+    ctx.display.ascii_chars_per_line.return_value = 25
+    FileManager(ctx).select_file(file_extension=".psbt")
+    assert [item[0] for item in listed.call_args.args[1]] == ["big.psbt"]

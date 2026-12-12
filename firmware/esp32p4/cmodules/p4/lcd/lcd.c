@@ -63,6 +63,9 @@ static lv_obj_t *s_canvas;
 static uint16_t *s_pixels;
 static mp_int_t s_rotation = 1;  // 1 and 3 are upright, 0 and 2 on the side
 static bool s_mirror;
+static bool s_held;  // between hold() and show()
+// the rows of the screen that may be drawn on, both inside, see window()
+static mp_int_t s_top = 0, s_bottom = SCR_H - 1;
 
 static void lock(void) {
     xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
@@ -108,19 +111,20 @@ static lv_color_t lv_color_of(mp_int_t c) {
 
 // ---- pixels, written straight into the canvas ----
 
-// Cuts a box to the screen. False when nothing of it is left.
+// Cuts a box to the part of the screen that may be drawn on. False when
+// nothing of it is left.
 static bool clip(mp_int_t *x0, mp_int_t *y0, mp_int_t *x1, mp_int_t *y1) {
     if (*x0 < 0) {
         *x0 = 0;
     }
-    if (*y0 < 0) {
-        *y0 = 0;
+    if (*y0 < s_top) {
+        *y0 = s_top;
     }
     if (*x1 > SCR_W - 1) {
         *x1 = SCR_W - 1;
     }
-    if (*y1 > SCR_H - 1) {
-        *y1 = SCR_H - 1;
+    if (*y1 > s_bottom) {
+        *y1 = s_bottom;
     }
     return *x0 <= *x1 && *y0 <= *y1;
 }
@@ -149,7 +153,7 @@ static void fill_box(mp_int_t x0, mp_int_t y0, mp_int_t x1, mp_int_t y1, uint16_
 }
 
 static inline void put(mp_int_t x, mp_int_t y, uint16_t pixel) {
-    if (x >= 0 && y >= 0 && x < SCR_W && y < SCR_H) {
+    if (x >= 0 && y >= s_top && x < SCR_W && y <= s_bottom) {
         s_pixels[y * SCR_W + x] = pixel;
     }
 }
@@ -324,7 +328,7 @@ static void blend_icon(mp_int_t x, mp_int_t y, const krux_icon_t *icon, uint16_t
     uint32_t ir = (ink >> 11) & 0x1f, ig = (ink >> 5) & 0x3f, ib = ink & 0x1f;
     for (mp_int_t row = 0; row < size; row++) {
         mp_int_t py = y + row;
-        if (py < 0 || py >= SCR_H) {
+        if (py < s_top || py > s_bottom) {
             continue;
         }
         for (mp_int_t col = 0; col < size; col++) {
@@ -1046,7 +1050,51 @@ static mp_obj_t lcd_icon(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_icon_obj, 4, 5, lcd_icon);
 
+// hold(): what is drawn from here on is not shown until show(), so that
+// something redrawn many times a second is never seen half done. Every
+// hold() needs its show(), also when the drawing between them fails.
+static mp_obj_t lcd_hold(void) {
+    need_init();
+    if (!s_held) {
+        lock();
+        s_held = true;
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_hold_obj, lcd_hold);
+
+static mp_obj_t lcd_show(void) {
+    if (s_held) {
+        s_held = false;
+        unlock();
+    }
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(lcd_show_obj, lcd_show);
+
+// window(top, bottom): only rows top to bottom - 1 are drawn on, for a list
+// that scrolls under what is above and below it. window() is all of them.
+static mp_obj_t lcd_window(size_t n_args, const mp_obj_t *args) {
+    mp_int_t top = 0, bottom = SCR_H;
+    if (n_args == 2) {
+        top = mp_obj_get_int(args[0]);
+        bottom = mp_obj_get_int(args[1]);
+        if (top < 0 || bottom > SCR_H || top >= bottom) {
+            mp_raise_ValueError(MP_ERROR_TEXT("not on the screen"));
+        }
+    } else if (n_args == 1) {
+        mp_raise_TypeError(MP_ERROR_TEXT("top and bottom, or neither"));
+    }
+    s_top = top;
+    s_bottom = bottom - 1;
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(lcd_window_obj, 0, 2, lcd_window);
+
 static const mp_rom_map_elem_t lcd_globals_table[] = {
+    {MP_ROM_QSTR(MP_QSTR_hold), MP_ROM_PTR(&lcd_hold_obj)},
+    {MP_ROM_QSTR(MP_QSTR_show), MP_ROM_PTR(&lcd_show_obj)},
+    {MP_ROM_QSTR(MP_QSTR_window), MP_ROM_PTR(&lcd_window_obj)},
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_lcd)},
     {MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&lcd_init_obj)},
     {MP_ROM_QSTR(MP_QSTR_width), MP_ROM_PTR(&lcd_width_obj)},
