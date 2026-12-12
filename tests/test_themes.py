@@ -197,3 +197,11 @@ def test_p4_themes_can_be_read(p4_ws35, contrast_ratio):
             (style_p4.PILL_TEXT, style_p4.CARD),
         ):
             assert contrast_ratio(ink, ground) >= 4.5, (name, hex(ink), hex(ground))
+
+
+def test_p4_borders_show_the_theme(p4_ws35, contrast_ratio):
+    from krux import style_p4
+
+    for name in ("Orange", "CypherPunk", "CypherPink"):
+        style_p4.use_theme(name)
+        assert contrast_ratio(style_p4.LINE, style_p4.CARD) >= 3, name

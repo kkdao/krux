@@ -96,7 +96,7 @@ PALETTES = {
     ThemeSettings.ORANGE_THEME_NAME: (
         grey(2),
         rgb(0x2A1D0C),
-        rgb(0x4A3314),
+        rgb(0xB87614),
         rgb(0xFFA500),
         rgb(0xB97E24),
         rgb(0xD08C20),
@@ -115,7 +115,7 @@ PALETTES = {
     ThemeSettings.GREEN_THEME_NAME: (
         grey(1),
         rgb(0x08200E),
-        rgb(0x10401C),
+        rgb(0x00A82C),
         rgb(0x00FF00),
         rgb(0x22A83A),
         rgb(0x22C040),
@@ -134,7 +134,7 @@ PALETTES = {
     ThemeSettings.PINK_THEME_NAME: (
         grey(2),
         rgb(0x281428),
-        rgb(0x4A2448),
+        rgb(0xB464B4),
         rgb(0xFF9CFF),
         rgb(0xB468B0),
         rgb(0xD070CC),
