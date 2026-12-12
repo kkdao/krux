@@ -728,9 +728,11 @@ class ListView:
         """Slides the window one size-increment backward, wrapping around"""
         self.offset -= self.max_size
         if self.offset < 0:
+            # an empty list, such as a P4 menu with only its way back, stays at 0
             self.offset = (
-                (len(self.list) + self.max_size - 1) // self.max_size - 1
-            ) * self.max_size
+                max(0, ((len(self.list) + self.max_size - 1) // self.max_size - 1))
+                * self.max_size
+            )
 
     def index(self, i):
         """Returns the true index of an element in the underlying list"""

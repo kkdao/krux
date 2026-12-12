@@ -176,3 +176,36 @@ def test_touch_answers_by_rectangle(mocker, p4_ws35):
     assert not touch.valid_position((50, 75))
     touch.clear_regions()
     assert touch.valid_position((50, 75))
+
+
+def test_empty_menu_keeps_its_way_back(mocker, look):
+    """Nothing stored: only the heading and the arrow, whatever is swiped"""
+    from krux.input import (
+        BUTTON_TOUCH,
+        SWIPE_DOWN,
+        SWIPE_LEFT,
+        SWIPE_RIGHT,
+        SWIPE_UP,
+    )
+    from krux.pages import Menu, MENU_EXIT
+
+    ctx = touched(mocker, [])
+    ctx.wallet = None
+    ctx.is_logged_in.return_value = False
+    ctx.power_manager = None
+    ctx.input.wait_for_fastnav_button.side_effect = [
+        SWIPE_RIGHT,
+        SWIPE_DOWN,
+        SWIPE_LEFT,
+        SWIPE_UP,
+        BUTTON_TOUCH,
+    ]
+    ctx.input.touch.current_index.return_value = 0
+    menu = Menu(ctx, [], title="From Storage")
+    assert menu.run_loop() == (menu.back_index, MENU_EXIT)
+    places = [call.args[0] for call in ctx.input.touch.set_rects.call_args_list]
+    assert len(places) == 5
+    for rects in places:
+        ((left, top, right, bottom),) = rects
+        assert left <= BACK[0] < right and top <= BACK[1] < bottom
+    assert written().count("From Storage") == 5
