@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Turns the icon drawings under vendor/ into the pixels the board draws.
+"""Turns the icon drawings under vendor/ and own/ into the pixels the
+board draws. The ones in own/ are drawn for this screen, where the ridges
+of the usual fingerprint icon run together.
 
 Writes out/krux_icons.c: every icon at each size the look uses, as one
 byte of coverage per pixel, which the lcd module blends in the colour a
@@ -16,7 +18,7 @@ import resvg_py
 from PIL import Image
 
 HERE = pathlib.Path(__file__).resolve().parent
-SIZES = (13, 14, 17, 22)
+SIZES = (14, 17, 20, 22)
 # The look draws the icons with a thinner line than their files carry.
 STROKE = "1.75"
 
@@ -31,15 +33,16 @@ def coverage(svg, size):
 
 
 def main():
-    names = sorted(p.stem for p in (HERE / "vendor").glob("*.svg"))
+    files = [*(HERE / "vendor").glob("*.svg"), *(HERE / "own").glob("*.svg")]
+    files.sort(key=lambda path: path.stem)
     out = [
-        "// Made by gen_icons.py from the drawings under vendor/. Not edited by hand.",
+        "// Made by gen_icons.py from the drawings beside it. Not edited by hand.",
         '#include "krux_icons.h"',
         "",
     ]
     table = []
-    for name in names:
-        svg = (HERE / "vendor" / (name + ".svg")).read_text()
+    for path in files:
+        name, svg = path.stem, path.read_text()
         ident = name.replace("-", "_")
         for size in SIZES:
             data = coverage(svg, size)
@@ -72,7 +75,7 @@ def main():
         "extern const krux_icon_t krux_icons[];\n"
         "extern const size_t krux_icon_count;\n"
     )
-    print("%d icons at %d sizes" % (len(names), len(SIZES)))
+    print("%d icons at %d sizes" % (len(files), len(SIZES)))
 
 
 if __name__ == "__main__":

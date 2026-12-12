@@ -326,6 +326,18 @@ def fit(text, font, width):
     return text + "…"
 
 
+FINGERPRINT_ICON = 20
+FINGERPRINT_LEAD = 25  # the icon and the gap to the number after it
+
+
+def draw_fingerprint(x, middle, number):
+    """The fingerprint icon and the number after it, in one colour"""
+    lcd.icon(
+        x, middle - FINGERPRINT_ICON // 2, "fingerprint", HIGHLIGHT, FINGERPRINT_ICON
+    )
+    lcd.text(x + FINGERPRINT_LEAD, middle, number, HIGHLIGHT, lcd.FONT_DATA)
+
+
 def draw_top_bar(ctx):
     """The bar along the top: network and fingerprint of the loaded wallet
     on the left, the battery on the right"""
@@ -337,10 +349,7 @@ def draw_top_bar(ctx):
             lcd.box(x, middle - 8, width, 16, 5, PILL_BG)
             lcd.text(x + 6, middle, "Testnet", PILL_TEXT, lcd.FONT_SMALL)
             x += width + 8
-        lcd.icon(x, middle - 6, "fingerprint-pattern", DIM, 13)
-        lcd.text(
-            x + 17, middle, ctx.wallet.key.fingerprint_hex_str(), TEXT, lcd.FONT_DATA
-        )
+        draw_fingerprint(x, middle, ctx.wallet.key.fingerprint_hex_str())
     if kboard.has_battery and ctx.power_manager is not None:
         charge = ctx.power_manager.battery_charge_remaining()
         x = ctx.display.width() - MARGIN - 4 - 21
@@ -453,9 +462,8 @@ def draw_wallet_box(ctx, info, fingerprint):
     lcd.box(MARGIN, top, ctx.display.width() - 2 * MARGIN, height, RADIUS, CARD, LINE)
     width = ctx.display.width()
     y = top + 7 + 11
-    size = lcd.text_width(fingerprint, lcd.FONT_DATA) + 19
-    lcd.icon((width - size) // 2, y - 6, "fingerprint-pattern", DIM, 13)
-    lcd.text((width - size) // 2 + 19, y, fingerprint, HIGHLIGHT, lcd.FONT_DATA)
+    size = lcd.text_width(fingerprint, lcd.FONT_DATA) + FINGERPRINT_LEAD
+    draw_fingerprint((width - size) // 2, y, fingerprint)
     for line in lines:
         y += 23
         font = lcd.FONT_LABEL
@@ -744,8 +752,7 @@ def draw_words(ctx, title, fingerprint, words):
     if fingerprint:
         fingerprint = fingerprint[-8:]
         x = width - MARGIN - lcd.text_width(fingerprint, lcd.FONT_DATA)
-        lcd.text(x, 22, fingerprint, HIGHLIGHT, lcd.FONT_DATA)
-        lcd.icon(x - 17, 22 - 6, "fingerprint-pattern", DIM, 13)
+        draw_fingerprint(x - FINGERPRINT_LEAD, 22, fingerprint)
     top = 40
     bottom = ctx.display.height() - MARGIN - BUTTON - GAP - LINE_HEIGHT - GAP
     lcd.box(MARGIN, top, width - 2 * MARGIN, bottom - top, RADIUS, CARD, LINE)
