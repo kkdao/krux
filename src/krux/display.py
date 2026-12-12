@@ -184,6 +184,8 @@ class Display:
             lcd.init(invert=False)
             lcd.mirror(False)
             lcd.bgr_to_rgb(False)
+            if kboard.is_p4:
+                self.set_board_backlight(Settings().hardware.display.brightness)
         # lcd.init resets the driver's rotation state, so invalidate the
         # cached orientation to make to_portrait() re-apply it on re-init
         self.portrait = False
@@ -543,6 +545,12 @@ class Display:
         lcd.draw_qr_code_binary(
             offset_x, offset_y, qr_code, width, dark_color, light_color, light_color
         )
+
+    def set_board_backlight(self, level):
+        """Sets the backlight of the ESP32-P4 boards, from 1 to 5"""
+        import p4hw
+
+        p4hw.backlight((15, 30, 50, 75, 100)[int(level) - 1])
 
     def set_pmu_backlight(self, level):
         """Sets the backlight of the display to the given power level, from 0 to 8"""

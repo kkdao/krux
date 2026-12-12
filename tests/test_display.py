@@ -1179,3 +1179,17 @@ def test_render_image_p4(mocker, p4_ws35):
         krux.display.lcd.display.assert_called_once_with(
             img, oft=(16, 40), roi=(0, 0, 320, 240)
         )
+
+
+def test_p4_brightness(mocker, p4_ws35):
+    import sys
+    from krux.display import Display
+    from krux.krux_settings import Settings
+
+    display = Display()
+    display.initialize_lcd()
+    backlight = sys.modules["p4hw"].backlight
+    backlight.assert_called_once_with(100)  # as bright as it was without one
+    Settings().hardware.display.brightness = "1"
+    display.initialize_lcd()
+    backlight.assert_called_with(15)

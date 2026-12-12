@@ -286,7 +286,7 @@ class SettingsPage(Page):
                 back_status = self._settings_exit_check
 
             # Case for security settings
-            if settings_namespace.namespace == "settings.security":
+            if settings_namespace.namespace == "settings.security" and not kboard.is_p4:
                 items.append((t("Tamper Check Code"), self.enter_modify_tc_code))
 
             submenu = Menu(self.ctx, items, back_status=back_status)
@@ -456,6 +456,8 @@ class SettingsPage(Page):
                 self.ctx.display.gpio_backlight_ctrl(new_category)
             elif kboard.is_m5stickv:
                 self.ctx.display.set_pmu_backlight(new_category)
+            elif kboard.is_p4:
+                self.ctx.display.set_board_backlight(new_category)
         elif setting.attr == "flipped_x":
             if new_category is not None:
                 self.ctx.display.flipped_x_coordinates = new_category

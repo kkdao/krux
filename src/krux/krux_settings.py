@@ -352,6 +352,8 @@ class DisplaySettings(SettingsNamespace):
     namespace = "settings.display"
     if kboard.can_control_brightness:
         default_brightness = "1" if kboard.is_m5stickv else "3"
+        if kboard.is_p4:
+            default_brightness = "5"
         brightness = CategorySetting(
             "brightness", default_brightness, ["1", "2", "3", "4", "5"]
         )
@@ -478,7 +480,8 @@ class SecuritySettings(SettingsNamespace):
     namespace = "settings.security"
     auto_shutdown = NumberSetting(int, "auto_shutdown", 10, [0, 60], "min")
     hide_mnemonic = CategorySetting("hide_mnemonic", False, [False, True])
-    boot_flash_hash = CategorySetting("boot_flash_hash", False, [False, True])
+    if not kboard.is_p4:  # these have no tamper check yet
+        boot_flash_hash = CategorySetting("boot_flash_hash", False, [False, True])
 
     def label(self, attr):
         """Returns a label for UI when given a setting name or namespace"""

@@ -949,3 +949,24 @@ def test_persist_to_sd_without_sd(amigo, mocker):
         ]
     )
     assert ctx.input.wait_for_button.call_count == len(BTN_SEQUENCE)
+
+
+def test_p4_security_settings(mocker, p4_ws35):
+    """No tamper check on these boards yet, so nothing offers it"""
+    from krux.krux_settings import Settings
+
+    names = [setting.attr for setting in Settings().security.setting_list()]
+    assert names == ["auto_shutdown", "hide_mnemonic"]
+
+
+def test_p4_brightness_setting(mocker, p4_ws35):
+    from krux import style_p4
+    from krux.pages.settings_page import SettingsPage
+    from krux.krux_settings import Settings
+
+    ctx = mocker.MagicMock()
+    display = Settings().hardware.display
+    mocker.patch.object(style_p4, "pick", return_value=1)
+    SettingsPage(ctx).category_setting(display, display.setting_list()[0])
+    assert display.brightness == "2"
+    ctx.display.set_board_backlight.assert_called_once_with("2")
