@@ -59,7 +59,7 @@ DARK = (
     grey(4),  # CARD
     grey(6),  # LINE
     grey(30),  # TEXT
-    grey(17),  # DIM
+    grey(21),  # DIM
     grey(13),  # CHEVRON
     grey(9),  # OFF
     grey(2),  # MAIN_TEXT
@@ -76,7 +76,7 @@ LIGHT = (
     rgb(0xEFEFEF),
     rgb(0xC6C6C6),
     grey(3),
-    grey(12),
+    grey(10),
     grey(16),
     grey(19),
     grey(31),
@@ -92,8 +92,8 @@ LIGHT = (
 # rows with the filled button, the border of boxes, the derivation path,
 # and the numbers before the words
 ACCENTS = {
-    ThemeSettings.DARK_THEME_NAME: (grey(30), grey(6), grey(30), grey(17)),
-    ThemeSettings.LIGHT_THEME_NAME: (grey(4), rgb(0xC6C6C6), grey(3), grey(12)),
+    ThemeSettings.DARK_THEME_NAME: (grey(30), grey(6), grey(30), grey(21)),
+    ThemeSettings.LIGHT_THEME_NAME: (grey(4), rgb(0xC6C6C6), grey(3), grey(10)),
     ThemeSettings.ORANGE_THEME_NAME: (
         rgb(0xF7931A),
         rgb(0x9A5E16),
@@ -160,7 +160,7 @@ ROW = 48
 ROW_TALL = 56
 ROW_SUB = 62
 ROW_BIG = 60
-ROW_MAX = 88
+ROW_MAX = 64
 TILE_MIN = 56
 BIG_ICON = 22
 RADIUS = 9
@@ -578,11 +578,11 @@ def pick(ctx, title, names, index):
     width, screen = ctx.display.width(), ctx.display.height()
     head = TOP_BAR + 6
     ctx.display.clear()
-    lcd.box(MARGIN - 4, head, HEAD, HEAD, RADIUS, CARD, EDGE)
+    lcd.box(MARGIN, head, HEAD, HEAD, RADIUS, CARD, EDGE)
     inset = (HEAD - ICON) // 2
-    lcd.icon(MARGIN - 4 + inset, head + inset, "chevron-left", TEXT)
+    lcd.icon(MARGIN + inset, head + inset, "chevron-left", TEXT)
     title = fit(title, lcd.FONT_TITLE, width - 2 * MARGIN - HEAD - 10)
-    lcd.text(MARGIN + HEAD + 6, head + HEAD // 2, title, TEXT, lcd.FONT_TITLE)
+    lcd.text(MARGIN + HEAD + 12, head + HEAD // 2, title, TEXT, lcd.FONT_TITLE)
     go_y = screen - MARGIN - BUTTON
     lcd.box(MARGIN, go_y, width - 2 * MARGIN, BUTTON, RADIUS, ACCENT)
     go_text = t("Go")
@@ -861,12 +861,11 @@ class MenuLook:
         x = MARGIN
         width = self.menu.ctx.display.width()
         if self.has_back:
-            x = MARGIN - 4
             lcd.box(x, y, HEAD, HEAD, RADIUS, CARD, EDGE)
             lcd.icon(
                 x + (HEAD - ICON) // 2, y + (HEAD - ICON) // 2, "chevron-left", TEXT
             )
-            x += HEAD + 10
+            x += HEAD + 12
         right = width - MARGIN
         if len(self.items) > self.page_size:
             view = self.menu.menu_view
@@ -968,12 +967,16 @@ class MenuLook:
             ink = ACCENT if action else OFF
             if subs[i]:
                 lcd.text(x + lead, middle - 10, fit(label, font, room), ink, font)
+                # the small font only for a line that would not fit
+                small = lcd.FONT_LABEL
+                if lcd.text_width(subs[i], small) > room:
+                    small = lcd.FONT_SUB
                 lcd.text(
                     x + lead,
-                    middle + 11,
-                    fit(subs[i], lcd.FONT_SUB, room),
+                    middle + 12,
+                    fit(subs[i], small, room),
                     DIM if action else OFF,
-                    lcd.FONT_SUB,
+                    small,
                 )
             else:
                 lcd.text(x + lead, middle, fit(label, font, room), ink, font)
