@@ -23,7 +23,6 @@ For Krux on a K210 board, and for how Krux works, go to [selfcustody/krux](https
 | --- | --- | --- | --- | --- |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.5 | `KRUX_P4_WS35` | 320x480 | OV5647 | Runs, tested by hand |
 | Guition JC4880P443C, 4.3 inch | `KRUX_P4_GUITION43` | 480x800 | OV02C10 | Runs, being tested |
-| Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 | `KRUX_P4_WS43` | 480x800 | OV5647 | Builds, never run on a board |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-5 | `KRUX_P4_WS5` | 720x1280 | OV5647 | Builds, never run on a board |
 
 An image only fits the board it was built for. The images are for ESP32-P4 chips older than revision 3.
@@ -37,11 +36,11 @@ These boards also carry a Wi-Fi and Bluetooth chip. Krux does not use it. The fi
 
 Not there yet
 
-- Flash encryption and secure boot
-- The tamper check, and firmware updates from an SD card
-- Scanning a Tinyseed, OneKey KeyTag or binary grid with the camera
-- Battery level on the 4.3 and 5 inch boards
+- Battery level on the Waveshare 5
 - Japanese, Korean and Chinese
+- Scanning a Tinyseed, OneKey KeyTag or binary grid with the camera
+- The tamper check, and firmware updates from an SD card
+- Flash encryption and secure boot
 
 Printers are not supported on these boards.
 
